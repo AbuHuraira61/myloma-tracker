@@ -13,7 +13,22 @@ android {
         versionCode = 1
         versionName = "1.0.0"
     }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
     buildFeatures { compose = true }
+    buildTypes {
+        getByName("release") {
+            // Test-only signing so the release-variant APK can be installed.
+            // Replace with a private production keystore before publishing.
+            signingConfig = signingConfigs.getByName("debug")
+            isMinifyEnabled = false
+        }
+    }
 }
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
