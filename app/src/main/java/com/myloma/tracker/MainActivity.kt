@@ -34,7 +34,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-data class Cbc(val date:String, val hb:String="", val wbc:String="", val anc:String="", val platelets:String="", val note:String="")
+data class Cbc(val date:String, val hb:String="", val wbc:String="", val anc:String="", val platelets:String="", val note:String="", val rbc:String="", val hct:String="", val mcv:String="", val mch:String="", val mchc:String="", val rdw:String="", val neutrophils:String="", val lymphocytes:String="", val monocytes:String="", val eosinophils:String="", val basophils:String="", val absLymphocytes:String="", val absMonocytes:String="", val absEosinophils:String="", val absBasophils:String="")
 data class Treatment(val date:String, val name:String, val dose:String="", val note:String="")
 
 class MainActivity : ComponentActivity() {
@@ -94,7 +94,7 @@ fun Overview(cbc:List<Cbc>, treatments:List<Treatment>, modifier:Modifier, onCbc
         item { if(cbc.isEmpty()) EmptyState("No CBC results yet","Add a blood test to start your trend.") else TrendCard(cbc) }
         item { Text("Recent activity",fontWeight=FontWeight.Bold,fontSize=18.sp,color=ink) }
         items((cbc.map{"CBC • ${it.date}"}+treatments.map{"${it.name} • ${it.date}"}).take(6)) { Text(it,Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(12.dp)).padding(14.dp),color=ink) }
-        item { Text("Historical dates recovered from your earlier notes are not pre-filled with lab values. Add the original report values to avoid inaccurate records.",fontSize=12.sp,color=Color.Gray) }
+        item { Text("Four CBC records were preloaded from your two shared laboratory photos. Please compare every value with the original reports. The older two dates were read from the comparison columns printed on the 11-Dec report.",fontSize=12.sp,color=Color.Gray) }
     }
 }
 
@@ -123,8 +123,11 @@ fun Overview(cbc:List<Cbc>, treatments:List<Treatment>, modifier:Modifier, onCbc
         if(records.isEmpty()) item { EmptyState("No CBC records","Tap + to enter a result.") }
         items(records) { r -> Card(colors=CardDefaults.cardColors(containerColor=Color.White)) { Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically) { Text(r.date,fontWeight=FontWeight.Bold,color=ink,modifier=Modifier.weight(1f)); TextButton(onClick={onDelete(r)}){Text("Delete",color=Color(0xFFB3261E))} }
-            Text("Hb: ${r.hb.ifBlank{"—"}}   WBC: ${r.wbc.ifBlank{"—"}}",color=ink)
-            Text("ANC: ${r.anc.ifBlank{"—"}}   Platelets: ${r.platelets.ifBlank{"—"}}",color=ink)
+            Text("Hb: ${r.hb.ifBlank{"—"}} g/dL   RBC: ${r.rbc.ifBlank{"—"}}",color=ink)
+            Text("WBC: ${r.wbc.ifBlank{"—"}} /µL   Platelets: ${r.platelets.ifBlank{"—"}} /µL",color=ink)
+            Text("ANC: ${r.anc.ifBlank{"—"}} ×10³/µL   HCT: ${r.hct.ifBlank{"—"}}%",color=ink)
+            Text("MCV: ${r.mcv.ifBlank{"—"}} fL   MCH: ${r.mch.ifBlank{"—"}} pg   MCHC: ${r.mchc.ifBlank{"—"}}",fontSize=12.sp,color=Color.Gray)
+            Text("RDW: ${r.rdw.ifBlank{"—"}}%   Neutrophils: ${r.neutrophils.ifBlank{"—"}}%   Lymphocytes: ${r.lymphocytes.ifBlank{"—"}}%",fontSize=12.sp,color=Color.Gray)
             if(r.note.isNotBlank()) Text(r.note,fontSize=12.sp,color=Color.Gray)
         } } }
         item { OutlinedButton(onClick=onAdd,modifier=Modifier.fillMaxWidth()){Text("Add CBC result")} }
@@ -146,9 +149,14 @@ fun Overview(cbc:List<Cbc>, treatments:List<Treatment>, modifier:Modifier, onCbc
 
 @Composable fun CbcDialog(onDismiss:()->Unit,onSave:(Cbc)->Unit) {
     var date by remember{mutableStateOf(today())}; var hb by remember{mutableStateOf("")}; var wbc by remember{mutableStateOf("")}; var anc by remember{mutableStateOf("")}; var plt by remember{mutableStateOf("")}; var note by remember{mutableStateOf("")}
-    AlertDialog(onDismissRequest=onDismiss,title={Text("Add CBC result")},text={Column(verticalArrangement=Arrangement.spacedBy(7.dp)) {
-        Field("Date (YYYY-MM-DD)",date){date=it}; Field("Hemoglobin (g/dL)",hb){hb=it}; Field("WBC (×10⁹/L)",wbc){wbc=it}; Field("ANC (×10⁹/L)",anc){anc=it}; Field("Platelets (×10⁹/L)",plt){plt=it}; Field("Notes",note){note=it}
-    }},confirmButton={TextButton(onClick={onSave(Cbc(date,hb,wbc,anc,plt,note))},enabled=date.isNotBlank()){Text("Save")}},dismissButton={TextButton(onClick=onDismiss){Text("Cancel")}})
+    var rbc by remember{mutableStateOf("")}; var hct by remember{mutableStateOf("")}; var mcv by remember{mutableStateOf("")}; var mch by remember{mutableStateOf("")}; var mchc by remember{mutableStateOf("")}; var rdw by remember{mutableStateOf("")}
+    var neut by remember{mutableStateOf("")}; var lymph by remember{mutableStateOf("")}; var mono by remember{mutableStateOf("")}; var eos by remember{mutableStateOf("")}; var baso by remember{mutableStateOf("")}
+    var absLymph by remember{mutableStateOf("")}; var absMono by remember{mutableStateOf("")}; var absEos by remember{mutableStateOf("")}; var absBaso by remember{mutableStateOf("")}
+    AlertDialog(onDismissRequest=onDismiss,title={Text("Add CBC result")},text={Column(Modifier.heightIn(max=520.dp).widthIn(max=420.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
+        androidx.compose.foundation.lazy.LazyColumn(verticalArrangement=Arrangement.spacedBy(5.dp)) {
+            item { Field("Date (YYYY-MM-DD)",date){date=it}; Field("Hemoglobin (g/dL)",hb){hb=it}; Field("RBC (×10⁶/µL)",rbc){rbc=it}; Field("WBC (/µL)",wbc){wbc=it}; Field("Platelets (/µL)",plt){plt=it}; Field("Hematocrit (%)",hct){hct=it}; Field("MCV (fL)",mcv){mcv=it}; Field("MCH (pg)",mch){mch=it}; Field("MCHC (g/dL)",mchc){mchc=it}; Field("RDW-CV (%)",rdw){rdw=it}; Field("Neutrophils (%)",neut){neut=it}; Field("Lymphocytes (%)",lymph){lymph=it}; Field("Monocytes (%)",mono){mono=it}; Field("Eosinophils (%)",eos){eos=it}; Field("Basophils (%)",baso){baso=it}; Field("ANC (×10³/µL)",anc){anc=it}; Field("Absolute lymphocytes (×10³/µL)",absLymph){absLymph=it}; Field("Absolute monocytes (×10³/µL)",absMono){absMono=it}; Field("Absolute eosinophils (×10³/µL)",absEos){absEos=it}; Field("Absolute basophils (×10³/µL)",absBaso){absBaso=it}; Field("Notes / lab name",note){note=it} }
+        }
+    }},confirmButton={TextButton(onClick={onSave(Cbc(date,hb,wbc,anc,plt,note,rbc,hct,mcv,mch,mchc,rdw,neut,lymph,mono,eos,baso,absLymph,absMono,absEos,absBaso))},enabled=date.isNotBlank()){Text("Save")}},dismissButton={TextButton(onClick=onDismiss){Text("Cancel")}})
 }
 @Composable fun TreatmentDialog(onDismiss:()->Unit,onSave:(Treatment)->Unit) {
     var date by remember{mutableStateOf(today())}; var name by remember{mutableStateOf("Cyclophosphamide")}; var dose by remember{mutableStateOf("")}; var note by remember{mutableStateOf("")}
@@ -157,8 +165,23 @@ fun Overview(cbc:List<Cbc>, treatments:List<Treatment>, modifier:Modifier, onCbc
 @Composable fun Field(label:String,value:String,onChange:(String)->Unit) { OutlinedTextField(value=value,onValueChange=onChange,label={Text(label,fontSize=11.sp)},singleLine=true,modifier=Modifier.fillMaxWidth(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Text)) }
 
 fun today()=SimpleDateFormat("yyyy-MM-dd",Locale.US).format(Date())
-fun loadCbc(prefs:android.content.SharedPreferences):List<Cbc> = try { val a=JSONArray(prefs.getString("cbc","[]")); (0 until a.length()).map { val o=a.getJSONObject(it); Cbc(o.optString("date"),o.optString("hb"),o.optString("wbc"),o.optString("anc"),o.optString("platelets"),o.optString("note")) } } catch(_:Exception){ emptyList() }
-fun saveCbc(prefs:android.content.SharedPreferences,list:List<Cbc>) { val a=JSONArray(); list.forEach { a.put(JSONObject().put("date",it.date).put("hb",it.hb).put("wbc",it.wbc).put("anc",it.anc).put("platelets",it.platelets).put("note",it.note)) }; prefs.edit().putString("cbc",a.toString()).apply() }
+fun seedCbc():List<Cbc> = listOf(
+    Cbc("2026-11-06","9.1","5490","4.31","109000","Values transcribed from the 06-Nov-2026 comparison column on the 11-Dec report. Verify against original report.","2.75","28.6","104.0","33.1","31.8","17.2","78.5","16.9","3.8","0.4","0.4","0.93","0.21","0.01","0.02"),
+    Cbc("2026-11-27","10.3","5880","4.26","96000","Values transcribed from the 27-Nov-2026 comparison column on the 11-Dec report. Verify against original report.","3.13","31.8","101.6","32.9","32.4","16.8","72.4","18.7","7.7","1.0","0.2","1.10","0.45","0.06","0.01"),
+    Cbc("2026-12-11","9.3","2910","2.45","64000","Sample date 11-Dec-2026. Transcribed from the Alkhidmat CBC report; approved 12-Dec-2026.","2.92","29.6","101.4","31.8","31.4","17.7","84.2","5.8","10.0","0.0","0.0","0.17","0.29","0.00","0.00"),
+    Cbc("2026-12-25","7.4","6830","6.19","48000","Sample date and approval date 25-Dec-2026. Transcribed from the report image. Verify all entries against original.","2.29","23.4","102.2","32.3","31.6","20.6","90.7","5.9","3.2","0.1","0.1","0.40","0.22","0.01","0.01")
+)
+fun loadCbc(prefs:android.content.SharedPreferences):List<Cbc> {
+    val existing = try { val a=JSONArray(prefs.getString("cbc","[]")); (0 until a.length()).map { val o=a.getJSONObject(it); Cbc(o.optString("date"),o.optString("hb"),o.optString("wbc"),o.optString("anc"),o.optString("platelets"),o.optString("note"),o.optString("rbc"),o.optString("hct"),o.optString("mcv"),o.optString("mch"),o.optString("mchc"),o.optString("rdw"),o.optString("neutrophils"),o.optString("lymphocytes"),o.optString("monocytes"),o.optString("eosinophils"),o.optString("basophils"),o.optString("absLymphocytes"),o.optString("absMonocytes"),o.optString("absEosinophils"),o.optString("absBasophils")) } } catch(_:Exception){ emptyList() }
+    if (!prefs.getBoolean("initial_cbc_seeded_v1",false)) {
+        val initial = if(existing.isEmpty()) seedCbc() else existing
+        saveCbc(prefs,initial)
+        prefs.edit().putBoolean("initial_cbc_seeded_v1",true).apply()
+        return initial.sortedByDescending{it.date}
+    }
+    return existing.sortedByDescending{it.date}
+}
+fun saveCbc(prefs:android.content.SharedPreferences,list:List<Cbc>) { val a=JSONArray(); list.forEach { a.put(JSONObject().put("date",it.date).put("hb",it.hb).put("wbc",it.wbc).put("anc",it.anc).put("platelets",it.platelets).put("note",it.note).put("rbc",it.rbc).put("hct",it.hct).put("mcv",it.mcv).put("mch",it.mch).put("mchc",it.mchc).put("rdw",it.rdw).put("neutrophils",it.neutrophils).put("lymphocytes",it.lymphocytes).put("monocytes",it.monocytes).put("eosinophils",it.eosinophils).put("basophils",it.basophils).put("absLymphocytes",it.absLymphocytes).put("absMonocytes",it.absMonocytes).put("absEosinophils",it.absEosinophils).put("absBasophils",it.absBasophils)) }; prefs.edit().putString("cbc",a.toString()).apply() }
 fun loadTreatments(prefs:android.content.SharedPreferences):List<Treatment> = try { val a=JSONArray(prefs.getString("treatments","[]")); (0 until a.length()).map { val o=a.getJSONObject(it); Treatment(o.optString("date"),o.optString("name"),o.optString("dose"),o.optString("note")) } } catch(_:Exception){ emptyList() }
 fun saveTreatments(prefs:android.content.SharedPreferences,list:List<Treatment>) { val a=JSONArray(); list.forEach { a.put(JSONObject().put("date",it.date).put("name",it.name).put("dose",it.dose).put("note",it.note)) }; prefs.edit().putString("treatments",a.toString()).apply() }
-fun exportJson(cbc:List<Cbc>,treatments:List<Treatment>)=JSONObject().put("app","Myeloma Tracker").put("exportedAt",today()).put("cbc",JSONArray().also{a->cbc.forEach{a.put(JSONObject().put("date",it.date).put("hb",it.hb).put("wbc",it.wbc).put("anc",it.anc).put("platelets",it.platelets).put("note",it.note))}}).put("treatments",JSONArray().also{a->treatments.forEach{a.put(JSONObject().put("date",it.date).put("name",it.name).put("dose",it.dose).put("note",it.note))}}).toString(2)
+fun exportJson(cbc:List<Cbc>,treatments:List<Treatment>)=JSONObject().put("app","Myeloma Tracker").put("exportedAt",today()).put("cbc",JSONArray().also{a->cbc.forEach{a.put(JSONObject().put("date",it.date).put("hb",it.hb).put("wbc",it.wbc).put("anc",it.anc).put("platelets",it.platelets).put("note",it.note).put("rbc",it.rbc).put("hct",it.hct).put("mcv",it.mcv).put("mch",it.mch).put("mchc",it.mchc).put("rdw",it.rdw).put("neutrophils",it.neutrophils).put("lymphocytes",it.lymphocytes).put("monocytes",it.monocytes).put("eosinophils",it.eosinophils).put("basophils",it.basophils).put("absLymphocytes",it.absLymphocytes).put("absMonocytes",it.absMonocytes).put("absEosinophils",it.absEosinophils).put("absBasophils",it.absBasophils))}}).put("treatments",JSONArray().also{a->treatments.forEach{a.put(JSONObject().put("date",it.date).put("name",it.name).put("dose",it.dose).put("note",it.note))}}).toString(2)
