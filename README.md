@@ -1,12 +1,17 @@
-# Myeloma Tracker
+# Bizentra
+Offline-first business management application. Initial implementation, **not production ready**.
+The previous MyLoma Tracker code is preserved on archive/myloma-tracker-2026-12-30.
 
-A private-by-default, offline-first Android app built with Kotlin and Jetpack Compose for tracking CBC results, myeloma markers, treatment dates and longitudinal trends.
+## Current functionality
+Create/switch local businesses; add products and customer/supplier parties; post cash or credit sales and purchases with integer quantities and two-decimal currency; record expenses and receipts/payments against party-level outstanding balances; view stock, balances, recent transactions, trial balance and all-time profit/loss; print transaction PDFs through platform printing. No demo business data. Single local operator only.
 
 ## Build
-Open this repository in Android Studio, or run the **Android Debug APK** GitHub Actions workflow. The workflow uploads a debug APK as an artifact.
-
-## Important clinical-data policy
-The starter timeline contains only dates recovered from the project discussion. Historical laboratory values and injection doses are intentionally left blank until entered from the original reports. CBC trends are monitoring aids, not a measure of myeloma response on their own; use clinician-interpreted disease markers and imaging where appropriate.
-
-## Data
-Records are stored locally on the device using SharedPreferences. No account, server, analytics, or cloud sync is configured. Use the in-app JSON export to make backups.
+Install Flutter 3.35.7, Android SDK and JDK 17.
+    flutter create --platforms=android,ios --project-name bizentra --org com.sophyxosoft --no-pub .
+    flutter pub get
+    flutter analyze
+    flutter test
+    flutter run
+    flutter build apk --debug
+CI generates platform projects, runs analysis/tests and builds an APK. iOS requires macOS and is not verified.
+See REQUIREMENTS_MATRIX.md, PROJECT_PROGRESS.md and KNOWN_LIMITATIONS.md before use.

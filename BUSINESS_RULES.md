@@ -1,0 +1,2 @@
+# Business rules
+Money in integer minor units. Cash/credit purchase debits inventory and credits cash/payables. Sale debits cash/receivables, credits sales; cost debits cost of sales and credits inventory. Receipt and supplier payment reduce party outstanding balances. Expense debits expenses/credits cash. Stock cannot go negative; weighted-average carrying value; posting is atomic. Document IDs must be unique. No tax, amendments, returns or invoice payment allocation yet.

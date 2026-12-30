@@ -1,7 +1,8 @@
-*.iml
-.gradle/
-local.properties
+.dart_tool/
+.flutter-plugins*
+.packages
+build/
 .idea/
-.DS_Store
-/build
-/app/build
+*.iml
+android/local.properties
+ios/Pods/

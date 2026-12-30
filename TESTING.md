@@ -1,0 +1,2 @@
+# Verification
+Tests authored for exact arithmetic, balanced journals, invalid quantities, purchase/sale/payment integration, insufficient stock rollback, duplicate document prevention and cross-business product rejection. Flutter and Dart are absent from the chat container; tests not executed there. GitHub Actions is intended to run analysis, tests and Android debug build. Check actual run status before treating any code as verified. No device UI, security, hardware, restore, performance or iOS tests completed.
