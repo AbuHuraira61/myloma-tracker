@@ -10,5 +10,5 @@ Partial local verification only. See TESTING.md.
 | 24–27 | Sync, B2B, identity, security | In progress | Local password unlock, encrypted storage, outbox; no actual sync, transport, signed device identity or RBAC |
 | 28–32 | Backup, hardware, reminders, intelligence, extensions | In progress | Encrypted manual backup and empty-device restore; hardware unverified; no automatic backup/reminders/intelligence |
 | 33–36 | Architecture, database, transaction engine | In progress | Schema v3 and migrations, integer money, journals, stock movements, reversal linkage, allocations |
-| 37–39 | Performance, tests, errors | In progress | Tests authored; CI pending, no benchmarks |
-| 40–49 | Audit, acceptance, deliverables | In progress | Android build unverified; no production readiness |
+| 37–39 | Performance, tests, errors | In progress | 33 host tests passed, CI status unknown, no benchmarks |
+| 40–49 | Audit, acceptance, deliverables | In progress | ARM64 debug APK built and signature checked. Device execution pending; no production readiness |
