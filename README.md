@@ -2,7 +2,7 @@
 Offline-first business management application. Development implementation, **not production ready**.
 Old MyLoma Tracker source retained on archive/myloma-tracker-2026-12-30.
 ## Current functionality
-Password-unlocked SQLCipher database, local businesses, products/parties, cash/credit sales and purchases, exact currency, weighted average inventory, double-entry ledgers, expenses, invoice-level payment allocation, manual drafts, invoice-level tax/discount, limited cash reversals, basic reports, PDF print, password-encrypted backup/restore to an empty installation. No demo business data. Single operator only. Native encryption, build and runtime remain unverified.
+Password-unlocked SQLCipher database, local businesses, products/parties, cash/credit sales and purchases, exact currency, weighted average inventory, double-entry ledgers, expenses, invoice-level payment allocation, automatic drafts, held orders, SKU keyboard input, searchable paged history, stock counts, statement aging, invoice-level tax/discount, limited cash reversals, date-filtered reports and CSV, PDF print, password-encrypted backup/restore to an empty installation. No demo business data. Single operator only. Native encryption, build and runtime remain unverified.
 ## Build
 Install Flutter 3.35.7, Android SDK and JDK 17.
 ```sh

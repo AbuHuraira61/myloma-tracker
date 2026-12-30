@@ -1,2 +1,9 @@
-# Business rules
-Integer minor units, whole quantities. Invoice-level sale discount reduces revenue before a single exclusive tax, rounded half-up; purchase discount rejected; input tax excluded from inventory cost, output tax separate liability. Receipts/payments settle aggregate party balance. Posting writes ledger, stock, audit and outbox in one transaction. Full cash sale/expense reversal creates new document, copies snapshots, inverts journals and stock movement values; original remains immutable. Reject duplicate reversal, credit/purchase/payment reversals, negative stock, cross-business references. Draft saved explicitly per business and type, cleared atomically on posting. Tax is configurable, not legally verified.
+# Posting rules
+
+Amounts use two decimal places and quantities are whole units. A discount reduces the taxable subtotal. Tax is exclusive and rounded half up. For purchases multiply cumulative gross cost by net subtotal, divide by gross subtotal with integer truncation, and subtract the previous cumulative result. This apportions all discounted cost exactly, excluding input tax.
+
+Full cash sale, expense or eligible purchase reversals copy line snapshots and negate movement and ledger entries in a linked document. A purchase with later movements for any involved product cannot be reversed. Credit documents and settlements cannot be reversed. Correct a physical count through a new count.
+
+Opening inventory credits opening equity. Gains credit expenses and losses debit expenses at weighted cost. A zero-value adjustment is rejected. Stock counts reuse the schema v3 expense record with a movement and stock_count audit event. Its paid field closes the record without posting cash. External readers must distinguish this case.
+
+Active drafts are unique per business and transaction type. Holding a cart moves its draft to a separate key without posting. Resuming fails if an active draft exists. Stock is checked on posting. Aging uses invoice age, not contractual overdue dates. Tax and local compliance remain unverified.

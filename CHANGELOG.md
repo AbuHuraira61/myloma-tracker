@@ -1,3 +1,6 @@
+# 0.7.0 (development)
+Feature folders, held orders, scan by SKU, stock counts and adjustments, party statements, report grouping and exports, purchase discount allocation, eligible cash purchase reversal, paginated transaction search.
+
 # 0.6.0 (unverified)
 Automatic invoice draft recovery, searchable product picker, native encryption integration test, cancel superseded Android CI runs.
 # 0.5.0
