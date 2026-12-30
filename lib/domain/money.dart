@@ -44,3 +44,17 @@ class InvoiceLine {
     return quantity * unitPrice;
   }
 }
+
+class InvoiceTotals {
+  final int subtotal, discount, taxBasisPoints;
+  InvoiceTotals(this.subtotal,this.discount,this.taxBasisPoints) {
+    if(subtotal<=0 || subtotal>999999999999999 || discount<0 || discount>=subtotal ||
+       taxBasisPoints<0 || taxBasisPoints>10000) {
+      throw StateError('Invalid invoice subtotal, discount or tax rate.');
+    }
+  }
+  int get net=>subtotal-discount;
+  // Half-up rounding to one minor currency unit; tax-exclusive.
+  int get tax=>((BigInt.from(net)*BigInt.from(taxBasisPoints)+BigInt.from(5000))~/BigInt.from(10000)).toInt();
+  int get total=>net+tax;
+}

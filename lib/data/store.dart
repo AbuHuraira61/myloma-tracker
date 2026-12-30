@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
@@ -16,11 +17,12 @@ class Store {
     final f = factory ?? databaseFactory;
     final database = await f.openDatabase(
       path ?? p.join(await f.getDatabasesPath(), 'bizentra.sqlite'),
-      options: OpenDatabaseOptions(version: 1,
+      options: OpenDatabaseOptions(version: 2,
         onConfigure: (d) async { await d.execute('PRAGMA foreign_keys=ON'); },
         onCreate: (d, _) async {
           for (final statement in schema) { await d.execute(statement); }
-        }),
+          await migrateV2(d);
+        }, onUpgrade: (d, old, _) async { if(old<2) await migrateV2(d); }),
     );
     return Store(database);
   }
@@ -44,6 +46,37 @@ class Store {
     'CREATE TRIGGER document_no_delete BEFORE DELETE ON document BEGIN SELECT RAISE(ABORT,\'Posted document is immutable\'); END',
   ];
 
+  static Future<void> migrateV2(DatabaseExecutor d) async {
+    await d.execute('ALTER TABLE document ADD COLUMN discount INTEGER NOT NULL DEFAULT 0 CHECK(discount>=0)');
+    await d.execute('ALTER TABLE document ADD COLUMN tax INTEGER NOT NULL DEFAULT 0 CHECK(tax>=0)');
+    await d.execute('CREATE TABLE draft(business TEXT NOT NULL REFERENCES business(id), kind TEXT NOT NULL, payload TEXT NOT NULL, updated TEXT NOT NULL, PRIMARY KEY(business,kind))');
+    await d.execute('CREATE TABLE reversal(original TEXT PRIMARY KEY REFERENCES document(id), replacement TEXT NOT NULL UNIQUE REFERENCES document(id), reason TEXT NOT NULL)');
+    await d.execute('CREATE TABLE outbox(id TEXT PRIMARY KEY, business TEXT NOT NULL REFERENCES business(id), document TEXT NOT NULL UNIQUE REFERENCES document(id), version INTEGER NOT NULL, created TEXT NOT NULL)');
+    for(final table in ['line','movement','journal','audit','reversal']) {
+      for(final operation in ['UPDATE','DELETE']) {
+        await d.execute("CREATE TRIGGER immutable_${table}_${operation} BEFORE $operation ON $table BEGIN SELECT RAISE(ABORT,'Posted ledger is immutable'); END");
+      }
+    }
+    await d.execute('INSERT INTO outbox(id,business,document,version,created) SELECT id,business,id,1,created FROM document');
+  }
+  Future<void> saveDraft(String business,bool sale,Map<String,Object?> payload) async {
+    await db.insert('draft',{'business':business,'kind':sale?'sale':'purchase','payload':jsonEncode(payload),'updated':now()},conflictAlgorithm:ConflictAlgorithm.replace);
+  }
+  Future<Map<String,dynamic>?> loadDraft(String business,bool sale) async {
+    final r=await db.query('draft',where:'business=? AND kind=?',whereArgs:[business,sale?'sale':'purchase']);
+    return r.isEmpty?null:Map<String,dynamic>.from(jsonDecode(r.single['payload'] as String) as Map);
+  }
+  Future<void> discardDraft(String business,bool sale) async {
+    await db.delete('draft',where:'business=? AND kind=?',whereArgs:[business,sale?'sale':'purchase']);
+  }
+  Future<void> updateProduct(String business,String product,String name,String sku,int price,int reorder) async {
+    if(name.trim().isEmpty||sku.trim().isEmpty||price<0||reorder<0) throw StateError('Invalid product details.');
+    if(await db.update('product',{'name':name.trim(),'sku':sku.trim(),'price':price,'reorder':reorder},where:'business=? AND id=?',whereArgs:[business,product])!=1) throw StateError('Product not found.');
+  }
+  Future<void> updateParty(String business,String party,String name,String phone) async {
+    if(name.trim().isEmpty) throw StateError('Enter a party name.');
+    if(await db.update('party',{'name':name.trim(),'phone':phone.trim()},where:'business=? AND id=?',whereArgs:[business,party])!=1) throw StateError('Party not found.');
+  }
   Future<List<DbRow>> businesses() => db.query('business', orderBy: 'name');
   Future<void> createBusiness(String name, String currency) async {
     if (name.trim().isEmpty || !['PKR','USD','EUR','GBP','INR','AED'].contains(currency)) {
@@ -73,7 +106,7 @@ class Store {
     [business]);
   Future<List<DbRow>> parties(String business) => db.query('party', where:'business=?', whereArgs:[business], orderBy:'name');
   Future<List<DbRow>> documents(String business, {int limit=100}) => db.rawQuery(
-    'SELECT d.*, p.name AS party_name FROM document d LEFT JOIN party p ON p.id=d.party '
+    'SELECT d.*, p.name AS party_name, r.original AS reversal_of, o.replacement AS reversed_by FROM document d LEFT JOIN party p ON p.id=d.party LEFT JOIN reversal r ON r.replacement=d.id LEFT JOIN reversal o ON o.original=d.id '
     'WHERE d.business=? ORDER BY d.created DESC LIMIT ?', [business,limit]);
 
   Future<List<DbRow>> documentLines(String document) => db.query('line', where:'document=?',whereArgs:[document]);
@@ -94,9 +127,12 @@ class Store {
   }
 
   Future<void> postInvoice({required String business, required String document,
-    required bool sale, String? party, required List<InvoiceLine> lines, required int paid, String note=''}) async {
+    required bool sale, String? party, required List<InvoiceLine> lines, required int paid, String note='', int discount=0,int taxBasisPoints=0}) async {
     if (lines.isEmpty || lines.length > 100) throw StateError('Add between 1 and 100 items.');
-    final total = lines.fold<int>(0,(sum,line)=>sum+line.total);
+    final subtotal = lines.fold<int>(0,(sum,line)=>sum+line.total);
+    final totals=InvoiceTotals(subtotal,discount,taxBasisPoints);
+    final total=totals.total;
+    if(!sale && discount!=0) throw StateError('Purchase discounts are not yet supported.');
     if(paid<0 || paid>total || (paid<total && party==null)) {
       throw StateError('Select a party for credit and enter a valid payment.');
     }
@@ -107,7 +143,7 @@ class Store {
           throw StateError('Select a party with the correct role.');
         }
       }
-      await _document(tx,business,document,sale?'sale':'purchase',party,total,paid,note);
+      await _document(tx,business,document,sale?'sale':'purchase',party,total,paid,note,discount:discount,tax:totals.tax);
       var cost=0;
       for(final line in lines) {
         final products=await tx.query('product',where:'business=? AND id=?',whereArgs:[business,line.productId]);
@@ -129,16 +165,19 @@ class Store {
         if(sale) ...[
           if(paid>0) JournalLine('Cash',paid,0),
           if(credit>0) JournalLine('Receivables',credit,0),
-          JournalLine('Sales',0,total),
+          JournalLine('Sales',0,totals.net),
+          if(totals.tax>0) JournalLine('Output tax',0,totals.tax),
           if(cost>0) JournalLine('Cost of sales',cost,0),
           if(cost>0) JournalLine('Inventory',0,cost),
         ] else ...[
-          JournalLine('Inventory',total,0),
+          JournalLine('Inventory',totals.net,0),
+          if(totals.tax>0) JournalLine('Input tax',totals.tax,0),
           if(paid>0) JournalLine('Cash',0,paid),
           if(credit>0) JournalLine('Payables',0,credit),
         ],
       ];
       await _journal(tx,document,journal);
+      await tx.delete('draft',where:'business=? AND kind=?',whereArgs:[business,sale?'sale':'purchase']);
     });
   }
 
@@ -163,10 +202,33 @@ class Store {
     });
   }
 
-  Future<void> _document(Transaction tx,String business,String document,String kind,String? party,int total,int paid,String note) async {
+  /// A full cash-sale or expense reversal preserves the original and its ledger.
+  /// Credit, purchase and payment reversals are deliberately rejected pending allocation rules.
+  Future<void> reverseCash({required String business,required String original,required String replacement,required String reason}) async {
+    if(reason.trim().isEmpty) throw StateError('Enter a reversal reason.');
+    await db.transaction((tx) async {
+      final rows=await tx.query('document',where:'id=? AND business=?',whereArgs:[original,business]);
+      if(rows.length!=1) throw StateError('Document not found.');
+      final d=rows.single;
+      if(!['sale','expense'].contains(d['kind'])||d['total']!=d['paid']) throw StateError('Only fully paid sales and expenses can currently be reversed.');
+      if((await tx.query('reversal',where:'original=? OR replacement=?',whereArgs:[original,original])).isNotEmpty) throw StateError('Document is already a reversal or has been reversed.');
+      await _document(tx,business,replacement,d['kind'] as String,d['party'] as String?,d['total'] as int,d['paid'] as int,reason.trim(),discount:d['discount'] as int,tax:d['tax'] as int);
+      for(final line in await tx.query('line',where:'document=?',whereArgs:[original])) {
+        await tx.insert('line',{...line,'id':id(),'document':replacement});
+      }
+      for(final movement in await tx.query('movement',where:'document=?',whereArgs:[original])) {
+        await tx.insert('movement',{...movement,'id':id(),'document':replacement,'quantity':-(movement['quantity'] as int),'value':-(movement['value'] as int)});
+      }
+      final old=await tx.query('journal',where:'document=?',whereArgs:[original]);
+      await _journal(tx,replacement,old.map((j)=>JournalLine(j['account'] as String,j['credit'] as int,j['debit'] as int)).toList());
+      await tx.insert('reversal',{'original':original,'replacement':replacement,'reason':reason.trim()});
+    });
+  }
+  Future<void> _document(Transaction tx,String business,String document,String kind,String? party,int total,int paid,String note,{int discount=0,int tax=0}) async {
     final created=now();
     await tx.insert('document',{'id':document,'business':business,'kind':kind,'party':party,
-      'total':total,'paid':paid,'note':note,'created':created});
+      'total':total,'paid':paid,'note':note,'created':created,'discount':discount,'tax':tax});
+    await tx.insert('outbox',{'id':document,'business':business,'document':document,'version':1,'created':created});
     await tx.insert('audit',{'id':id(),'business':business,'document':document,'created':created,'action':'posted'});
   }
   Future<void> _journal(Transaction tx,String document,List<JournalLine> lines) async {

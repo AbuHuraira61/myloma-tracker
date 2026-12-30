@@ -88,6 +88,14 @@ class _WorkspaceState extends State<Workspace> {
     const Field('Product name'),const Field('SKU'),const Field('Selling price',numeric:true,initial:'0'),
     const Field('Low-stock threshold',numeric:true,initial:'0'),
   ],(v)=>store.addProduct(bid,v[0],v[1],parseMoney(v[2]),int.tryParse(v[3])??-1));
+  Future<void> editProduct(DbRow p)=>form('Edit product',[
+    Field('Product name',initial:value(p,'name')),Field('SKU',initial:value(p,'sku')),
+    Field('Selling price',numeric:true,initial:money(number(p,'price'))),
+    Field('Low-stock threshold',numeric:true,initial:value(p,'reorder')),
+  ],(v)=>store.updateProduct(bid,value(p,'id'),v[0],v[1],parseMoney(v[2]),int.tryParse(v[3])??-1));
+  Future<void> editParty(DbRow p)=>form('Edit party',[
+    Field('Name',initial:value(p,'name')),Field('Phone',optional:true,initial:value(p,'phone')),
+  ],(v)=>store.updateParty(bid,value(p,'id'),v[0],v[1]));
   Future<void> partyForm()=>form('New party',[
     const Field('Name'),const Field('Phone',optional:true),
     const Field('Role',choices:['customer','supplier','both']),
@@ -139,23 +147,29 @@ class _WorkspaceState extends State<Workspace> {
   ]);
   Widget documentTile(DbRow d)=>ListTile(dense:true,contentPadding:EdgeInsets.zero,
     leading:CircleAvatar(radius:18,child:Icon(d['kind']=='sale'?Icons.arrow_downward:Icons.receipt_long,size:18)),
-    title:Text(kindName(value(d,'kind'))+' · '+(d['party_name']?.toString()??'Cash')),
+    title:Text(documentName(d)+' · '+(d['party_name']?.toString()??'Cash')),
     subtitle:Text(value(d,'created').split('T').first),
     trailing:Text(cash(number(d,'total'))),onTap:()=>documentDetail(d));
+  String documentName(DbRow d)=>kindName(value(d,'kind'))+(d['reversal_of']!=null?' reversal':d['reversed_by']!=null?' (reversed)':'');
+  Future<void> reverseDocument(DbRow d) async {
+    final done=await Navigator.push<bool>(context,MaterialPageRoute(builder:(_)=>EntryForm(title:'Reverse '+documentName(d),
+      fields:const [Field('Reason for reversal')],save:(v)=>store.reverseCash(business:bid,original:value(d,'id'),replacement:Store.id(),reason:v[0]))));
+    if(done==true)await refresh();
+  }
   Future<void> documentDetail(DbRow d) async {
     try {
       final lines=await store.documentLines(value(d,'id'));
       if(!mounted)return;
       await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>Scaffold(
-        appBar:AppBar(title:Text(kindName(value(d,'kind'))),actions:[IconButton(tooltip:'Print or share PDF',icon:const Icon(Icons.print),onPressed:()async{
+        appBar:AppBar(title:Text(documentName(d)),actions:[IconButton(tooltip:'Print or share PDF',icon:const Icon(Icons.print),onPressed:()async{
           try {
             final pdf=pw.Document();
             pdf.addPage(pw.MultiPage(build:(_)=>[
               pw.Text(value(business!,'name'),style:pw.TextStyle(fontSize:20,fontWeight:pw.FontWeight.bold)),
-              pw.Text(kindName(value(d,'kind'))+' · '+value(d,'id')),
+              pw.Text(documentName(d)+' · '+value(d,'id')),
               pw.Text(value(d,'created')),pw.Text('Party: '+(d['party_name']?.toString()??'Cash')),
               pw.SizedBox(height:12),...lines.map((l)=>pw.Text(value(l,'name')+' × '+value(l,'quantity')+'  '+cash(number(l,'price')*number(l,'quantity')))),
-              pw.Divider(),pw.Text('Total: '+cash(number(d,'total'))),pw.Text('Paid at posting: '+cash(number(d,'paid'))),pw.Text(value(d,'note')),
+              pw.Divider(),pw.Text('Discount: '+cash(number(d,'discount'))),pw.Text('Tax: '+cash(number(d,'tax'))),pw.Text('Total: '+cash(number(d,'total'))),pw.Text('Paid at posting: '+cash(number(d,'paid'))),pw.Text(value(d,'note')),
             ]));
             await Printing.layoutPdf(onLayout:(_) => pdf.save());
           }catch(e){if(mounted)showError(context,e);}
@@ -164,7 +178,11 @@ class _WorkspaceState extends State<Workspace> {
           Text(value(d,'id')),Text(value(d,'created')),Text(d['party_name']?.toString()??'Cash'),
           ...lines.map((l)=>ListTile(title:Text(value(l,'name')),subtitle:Text(value(l,'quantity')+' × '+cash(number(l,'price'))),
             trailing:Text(cash(number(l,'quantity')*number(l,'price'))))),
-          const Divider(),Text('Total: '+cash(number(d,'total'))),Text('Paid at posting: '+cash(number(d,'paid'))),Text(value(d,'note')),
+          const Divider(),Text('Discount: '+cash(number(d,'discount'))),Text('Tax: '+cash(number(d,'tax'))),Text('Total: '+cash(number(d,'total'))),Text('Paid at posting: '+cash(number(d,'paid'))),Text(value(d,'note')),
+          if(d['reversal_of']!=null) Text('Reverses '+value(d,'reversal_of')),
+          if(d['reversed_by']!=null) Text('Reversed by '+value(d,'reversed_by')),
+          if(d['reversal_of']==null&&d['reversed_by']==null&&['sale','expense'].contains(d['kind'])&&d['paid']==d['total'])
+            OutlinedButton(onPressed:(){Navigator.pop(context);reverseDocument(d);},child:const Text('Reverse transaction')),
         ]))));
     }catch(e){if(mounted)showError(context,e);}
   }
@@ -181,13 +199,13 @@ class _WorkspaceState extends State<Workspace> {
     if(tab==2)...[
       FilledButton.icon(onPressed:productForm,icon:const Icon(Icons.add),label:const Text('New product')),
       searchField('Search name or SKU'),if(products.isEmpty)empty('Add your first product.'),
-      ...products.where((p)=>matches(p,['name','sku'])).map((p)=>ListTile(dense:true,title:Text(value(p,'name')),subtitle:Text(value(p,'sku')+' · '+cash(number(p,'price'))),
+      ...products.where((p)=>matches(p,['name','sku'])).map((p)=>ListTile(dense:true,title:Text(value(p,'name')),onTap:()=>editProduct(p),subtitle:Text(value(p,'sku')+' · '+cash(number(p,'price'))),
         trailing:Column(mainAxisSize:MainAxisSize.min,children:[Text('Stock '+value(p,'stock')),if(number(p,'stock')<=number(p,'reorder'))const Text('Low stock',style:TextStyle(color:Colors.orange))]))),
     ],
     if(tab==3)...[
       FilledButton.icon(onPressed:partyForm,icon:const Icon(Icons.add),label:const Text('New party')),
       searchField('Search name or phone'),if(parties.isEmpty)empty('Add customers or suppliers.'),
-      ...parties.where((p)=>matches(p,['name','phone'])).map((p)=>ListTile(dense:true,title:Text(value(p,'name')),subtitle:Text(value(p,'role')+' · '+value(p,'phone')),
+      ...parties.where((p)=>matches(p,['name','phone'])).map((p)=>ListTile(dense:true,title:Text(value(p,'name')),subtitle:Text(value(p,'role')+' · '+value(p,'phone')),trailing:IconButton(tooltip:'Edit party',icon:const Icon(Icons.edit_outlined),onPressed:()=>editParty(p)),
         onTap:()async{try{final b=await store.balances(bid,party:value(p,'id'));if(!mounted)return;
           await showDialog<void>(context:context,builder:(c)=>AlertDialog(title:Text(value(p,'name')),
             content:Text('Receivable: '+cash(b['Receivables']??0)+'\nPayable: '+cash(-(b['Payables']??0))),
@@ -289,7 +307,10 @@ class _InvoicePageState extends State<InvoicePage>{
   final cart=<CartRow>[];
   final paid=TextEditingController();
   final note=TextEditingController();
-  final docId=Store.id();
+  String docId=Store.id();
+  final discount=TextEditingController(text:'0');
+  final tax=TextEditingController(text:'0');
+  bool restored=false;
   String? party;
   bool loading=true,saving=false,fullPayment=true;
   @override
@@ -297,12 +318,47 @@ class _InvoicePageState extends State<InvoicePage>{
   Future<void> load()async{
     try{
       final p=await widget.store.products(widget.business);final a=await widget.store.parties(widget.business);
-      if(mounted)setState((){products=p;parties=a.where((r)=>r['role']=='both'||r['role']==(widget.sale?'customer':'supplier')).toList();loading=false;});
+      final draft=restored?null:await widget.store.loadDraft(widget.business,widget.sale);
+      if(mounted)setState((){
+        products=p;parties=a.where((r)=>r['role']=='both'||r['role']==(widget.sale?'customer':'supplier')).toList();loading=false;
+        if(!restored){
+          restored=true;
+          if(draft!=null){
+            docId=draft['id'] as String;
+            party=draft['party'] as String?;
+            if(!parties.any((p)=>p['id']==party))party=null;
+            paid.text=draft['paid'] as String;note.text=draft['note'] as String;
+            discount.text=draft['discount'] as String? ?? '0';tax.text=draft['tax'] as String? ?? '0';
+            fullPayment=draft['fullPayment'] as bool;
+            for(final item in draft['items'] as List){
+              final product=products.where((p)=>p['id']==item['product']).firstOrNull;
+              if(product!=null){final row=CartRow(product,widget.sale);row.qty.text=item['qty'] as String;row.price.text=item['price'] as String;cart.add(row);}
+            }
+          }
+        }
+      });
     }catch(e){if(mounted){setState(()=>loading=false);showError(context,e);}}
   }
-  int? get total{try{return cart.fold<int>(0,(a,r)=>a+r.line.total);}catch(_){return null;}}
+  InvoiceTotals? get totals{try{return InvoiceTotals(cart.fold<int>(0,(a,r)=>a+r.line.total),widget.sale?parseMoney(discount.text):0,parseMoney(tax.text));}catch(_){return null;}}
+  int? get total=>totals?.total;
+  Future<void> saveDraft() async {
+    if(saving)return;
+    setState(()=>saving=true);
+    try{
+      await widget.store.saveDraft(widget.business,widget.sale,{'id':docId,'party':party,'paid':paid.text,'note':note.text,
+        'discount':discount.text,'tax':tax.text,'fullPayment':fullPayment,
+        'items':cart.map((r)=>{'product':value(r.product,'id'),'qty':r.qty.text,'price':r.price.text}).toList()});
+      if(mounted)Navigator.pop(context,true);
+    }catch(e){if(mounted){showError(context,e);setState(()=>saving=false);}}
+  }
+  Future<void> discard() async {
+    if(saving)return;
+    setState(()=>saving=true);
+    try{await widget.store.discardDraft(widget.business,widget.sale);if(mounted)Navigator.pop(context);}
+    catch(e){if(mounted){showError(context,e);setState(()=>saving=false);}}
+  }
   @override
-  void dispose(){for(final r in cart){r.dispose();}paid.dispose();note.dispose();super.dispose();}
+  void dispose(){for(final r in cart){r.dispose();}paid.dispose();note.dispose();discount.dispose();tax.dispose();super.dispose();}
   Future<void> addProduct()async{
     final ok=await Navigator.push<bool>(context,MaterialPageRoute(builder:(_)=>EntryForm(title:'New product',
       fields:const [Field('Name'),Field('SKU'),Field('Selling price',numeric:true,initial:'0'),Field('Reorder level',numeric:true,initial:'0')],
@@ -318,12 +374,12 @@ class _InvoicePageState extends State<InvoicePage>{
     if(saving)return;
     setState(()=>saving=true);
     try{final lines=cart.map((r)=>r.line).toList();await widget.store.postInvoice(business:widget.business,document:docId,sale:widget.sale,party:party,
-      lines:lines,paid:fullPayment?(total??0):parseMoney(paid.text),note:note.text);
+      lines:lines,paid:fullPayment?(total??0):parseMoney(paid.text),note:note.text,discount:widget.sale?parseMoney(discount.text):0,taxBasisPoints:parseMoney(tax.text));
       if(mounted)Navigator.pop(context,true);
     }catch(e){if(mounted){showError(context,e);setState(()=>saving=false);}}
   }
   @override
-  Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:Text(widget.sale?'New sale':'New purchase')),
+  Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:Text(widget.sale?'New sale':'New purchase'),actions:[PopupMenuButton<String>(onSelected:(s){if(s=='draft')saveDraft();if(s=='discard')discard();},itemBuilder:(_)=>const [PopupMenuItem(value:'draft',child:Text('Save draft')),PopupMenuItem(value:'discard',child:Text('Discard draft'))])]),
     body:loading?const Center(child:CircularProgressIndicator()):ListView(padding:const EdgeInsets.all(12),children:[
       Row(children:[Expanded(child:DropdownButtonFormField<String>(value:party,isExpanded:true,decoration:const InputDecoration(labelText:'Party'),
         items:[const DropdownMenuItem<String>(value:null,child:Text('Cash / no party')), ...parties.map((p)=>DropdownMenuItem(value:value(p,'id'),child:Text(value(p,'name'),overflow:TextOverflow.ellipsis)))],
@@ -341,6 +397,11 @@ class _InvoicePageState extends State<InvoicePage>{
           keyboardType:TextInputType.number,onChanged:(_)=>setState((){}))),const SizedBox(width:8),
           Expanded(flex:2,child:TextField(controller:r.price,enabled:!saving,decoration:const InputDecoration(labelText:'Unit price'),
             keyboardType:const TextInputType.numberWithOptions(decimal:true),onChanged:(_)=>setState((){})))])]))),
+      ExpansionTile(title:const Text('Discount and tax'),children:[
+        if(widget.sale) Padding(padding:const EdgeInsets.only(bottom:8),child:TextField(controller:discount,enabled:!saving,decoration:const InputDecoration(labelText:'Invoice discount'),keyboardType:const TextInputType.numberWithOptions(decimal:true),onChanged:(_)=>setState((){}))),
+        TextField(controller:tax,enabled:!saving,decoration:const InputDecoration(labelText:'Tax % (exclusive)'),keyboardType:const TextInputType.numberWithOptions(decimal:true),onChanged:(_)=>setState((){})),
+        if(totals!=null) ListTile(dense:true,title:const Text('Tax amount'),trailing:Text(money(totals!.tax))),
+      ]),
       SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Paid in full'),value:fullPayment,onChanged:saving?null:(v)=>setState(()=>fullPayment=v)),
       if(!fullPayment) TextField(controller:paid,enabled:!saving,decoration:const InputDecoration(labelText:'Amount paid (0 for credit)'),
         keyboardType:const TextInputType.numberWithOptions(decimal:true)),
