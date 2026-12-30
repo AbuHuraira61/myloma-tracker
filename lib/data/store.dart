@@ -17,7 +17,7 @@ class Store {
     final f = factory ?? databaseFactory;
     final database = await f.openDatabase(
       path ?? p.join(await f.getDatabasesPath(), 'bizentra.sqlite'),
-      options: OpenDatabaseOptions(version: 2,
+      options: OpenDatabaseOptions(version: 2,singleInstance:path!=inMemoryDatabasePath,
         onConfigure: (d) async { await d.execute('PRAGMA foreign_keys=ON'); },
         onCreate: (d, _) async {
           for (final statement in schema) { await d.execute(statement); }

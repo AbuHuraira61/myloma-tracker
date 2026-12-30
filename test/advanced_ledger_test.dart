@@ -42,7 +42,7 @@ void main(){
     await expectLater(store.db.update('journal',{'debit':100}),throwsA(anything));
   });
   test('version one database migrates and backfills outbox',()async{
-    final file=await databaseFactoryFfi.openDatabase(inMemoryDatabasePath,options:OpenDatabaseOptions(version:1,onCreate:(d,_) async{for(final statement in Store.schema){await d.execute(statement);}}));
+    final file=await databaseFactoryFfi.openDatabase(inMemoryDatabasePath,options:OpenDatabaseOptions(version:1,singleInstance:false,onCreate:(d,_) async{for(final statement in Store.schema){await d.execute(statement);}}));
     await file.insert('business',{'id':'b','name':'Old','currency':'PKR'});
     await file.insert('document',{'id':'d','business':'b','kind':'expense','total':100,'paid':100,'note':'','created':'2026-01-01'});
     await file.transaction((tx)=>Store.migrateV2(tx));

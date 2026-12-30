@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'data/store.dart';
+import 'ui/backup_page.dart';
 import 'domain/money.dart';
 
 void main() {
@@ -80,6 +81,10 @@ class _WorkspaceState extends State<Workspace> {
     } catch(e) {
       if(mounted){setState(()=>loading=false);showError(context,e);}
     }
+  }
+  Future<void> backups() async {
+    final changed=await Navigator.push<bool>(context,MaterialPageRoute(builder:(_)=>BackupPage(store:store)));
+    if(changed==true)await refresh();
   }
   Future<void> businessForm()=>form('Create business',[
     const Field('Business name'),const Field('Currency',choices:['PKR','USD','EUR','GBP','INR','AED']),
@@ -227,15 +232,15 @@ class _WorkspaceState extends State<Workspace> {
     if(business==null)return Scaffold(appBar:AppBar(title:const Text('Bizentra')),body:Center(child:Padding(padding:const EdgeInsets.all(24),child:Column(mainAxisSize:MainAxisSize.min,children:[
       const Icon(Icons.storefront,size:48),const SizedBox(height:12),Text('Your business, offline.',style:Theme.of(context).textTheme.headlineSmall),
       const SizedBox(height:8),const Text('Create a local business to manage sales, purchases, stock and accounts.',textAlign:TextAlign.center),
-      const SizedBox(height:16),FilledButton(onPressed:businessForm,child:const Text('Create business')),TextButton(onPressed:refresh,child:const Text('Reload'))]))));
+      const SizedBox(height:16),FilledButton(onPressed:businessForm,child:const Text('Create business')),TextButton(onPressed:backups,child:const Text('Restore backup')),TextButton(onPressed:refresh,child:const Text('Reload'))]))));
     final destinations=[const NavigationDestination(icon:Icon(Icons.home_outlined),label:'Home'),const NavigationDestination(icon:Icon(Icons.receipt_long),label:'Trading'),
       const NavigationDestination(icon:Icon(Icons.inventory_2_outlined),label:'Stock'),const NavigationDestination(icon:Icon(Icons.people_outline),label:'Parties'),
       const NavigationDestination(icon:Icon(Icons.analytics_outlined),label:'Reports')];
     return Scaffold(appBar:AppBar(title:DropdownButtonHideUnderline(child:DropdownButton<String>(value:bid,isExpanded:true,
       items:businesses.map((b)=>DropdownMenuItem(value:value(b,'id'),child:Text(value(b,'name'),overflow:TextOverflow.ellipsis))).toList(),
       onChanged:(id){if(id!=null){setState((){business=businesses.firstWhere((b)=>b['id']==id);loading=true;search='';});refresh();}})),
-      actions:[PopupMenuButton<String>(onSelected:(s){if(s=='business')businessForm();if(s=='theme')widget.toggleTheme();if(s=='reload')refresh();},
-        itemBuilder:(_)=>const [PopupMenuItem(value:'business',child:Text('New business')),PopupMenuItem(value:'theme',child:Text('Toggle theme')),PopupMenuItem(value:'reload',child:Text('Reload'))])]),
+      actions:[PopupMenuButton<String>(onSelected:(s){if(s=='business')businessForm();if(s=='theme')widget.toggleTheme();if(s=='reload')refresh();if(s=='backup')backups();},
+        itemBuilder:(_)=>const [PopupMenuItem(value:'business',child:Text('New business')),PopupMenuItem(value:'theme',child:Text('Toggle theme')),PopupMenuItem(value:'backup',child:Text('Backup and restore')),PopupMenuItem(value:'reload',child:Text('Reload'))])]),
       body:LayoutBuilder(builder:(context,c){final content=tab==0?home():tab==4?reports():listPage();
         if(c.maxWidth<700)return content;
         return Row(children:[NavigationRail(selectedIndex:tab,onDestinationSelected:(i)=>setState((){tab=i;search='';}),
