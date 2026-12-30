@@ -46,7 +46,7 @@ class _BackupPageState extends State<BackupPage>{
   }
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Backup and restore')),body:ListView(padding:const EdgeInsets.all(16),children:[
     const Text('Encrypted local backup',style:TextStyle(fontWeight:FontWeight.bold,fontSize:18)),
-    const SizedBox(height:8),const Text('Export all local businesses and records. Restore only to an empty installation. The backup password cannot be recovered. The live database is not encrypted.'),
+    const SizedBox(height:8),const Text('Export all local businesses and records. Restore only to an empty installation. The backup password cannot be recovered. The live database is separately encrypted with your local database password.'),
     const SizedBox(height:16),TextField(controller:password,enabled:!busy,obscureText:true,enableSuggestions:false,autocorrect:false,decoration:const InputDecoration(labelText:'Backup password')),
     const SizedBox(height:8),TextField(controller:confirm,enabled:!busy,obscureText:true,enableSuggestions:false,autocorrect:false,decoration:const InputDecoration(labelText:'Confirm password (export only)')),
     const SizedBox(height:16),FilledButton.icon(onPressed:busy?null:()=>run(false),icon:const Icon(Icons.save_alt),label:const Text('Export encrypted backup')),

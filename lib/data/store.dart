@@ -1,6 +1,6 @@
 import 'dart:convert';
 import 'package:path/path.dart' as p;
-import 'package:sqflite/sqflite.dart';
+import 'package:sqflite_sqlcipher/sqflite.dart';
 import 'package:uuid/uuid.dart';
 import '../domain/money.dart';
 
@@ -26,6 +26,23 @@ class Store {
         }, onUpgrade: (d, old, _) async { if(old<2) await migrateV2(d); if(old<3)await migrateV3(d); }),
     );
     return Store(database);
+  }
+
+  /// The mobile application uses this encrypted native database path.
+  /// Store.open(factory: ...) is reserved for FFI tests and legacy migrations.
+  static Future<Store> openProtected(String path,String? password) async {
+    final database=await openDatabase(path,password:password,version:3,singleInstance:false,
+      onConfigure:(d)async{await d.execute('PRAGMA foreign_keys=ON');},
+      onCreate:(d,_)async{for(final statement in schema){await d.execute(statement);}await migrateV2(d);await migrateV3(d);},
+      onUpgrade:(d,old,_)async{if(old<2)await migrateV2(d);if(old<3)await migrateV3(d);});
+    try{
+      if(password!=null){
+        final version=await database.rawQuery('PRAGMA cipher_version');
+        if(version.isEmpty||version.first.values.first.toString().isEmpty)throw StateError('SQLCipher is not available.');
+      }
+      await database.rawQuery('SELECT name FROM sqlite_master LIMIT 1');
+      return Store(database);
+    }catch(_){await database.close();rethrow;}
   }
 
   static const schema = [

@@ -4,6 +4,8 @@ import 'package:printing/printing.dart';
 import 'data/store.dart';
 import 'ui/backup_page.dart';
 import 'ui/settlement_page.dart';
+import 'data/local_database.dart';
+import 'ui/unlock_page.dart';
 import 'domain/money.dart';
 
 void main() {
@@ -16,11 +18,27 @@ class Bizentra extends StatefulWidget {
   @override
   State<Bizentra> createState()=>_BizentraState();
 }
-class _BizentraState extends State<Bizentra> {
-  late Future<Store> opening=Store.open();
-  bool dark=false;
-  @override
-  Widget build(BuildContext context)=>MaterialApp(
+class _BizentraState extends State<Bizentra> with WidgetsBindingObserver {
+  Store? session;
+  bool dark=false,locking=false;
+  int epoch=0;
+  DateTime? backgrounded;
+  @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);}
+  @override void dispose(){WidgetsBinding.instance.removeObserver(this);session?.db.close();super.dispose();}
+  @override void didChangeAppLifecycleState(AppLifecycleState state){
+    if(state==AppLifecycleState.paused||state==AppLifecycleState.hidden){backgrounded??=DateTime.now();}
+    if(state==AppLifecycleState.resumed){
+      if(backgrounded!=null&&DateTime.now().difference(backgrounded!)>=const Duration(minutes:5)){lock();}
+      backgrounded=null;
+    }
+  }
+  Future<void> lock()async{
+    final active=session;if(active==null||locking)return;
+    setState((){locking=true;session=null;epoch++;});
+    try{await active.db.close();}finally{if(mounted)setState(()=>locking=false);}
+  }
+  @override Widget build(BuildContext context)=>MaterialApp(
+    key:ValueKey(epoch),
     title:'Bizentra',debugShowCheckedModeBanner:false,
     theme:ThemeData(colorScheme:ColorScheme.fromSeed(seedColor:const Color(0xff12675e)),
       useMaterial3:true, visualDensity:VisualDensity.compact,
@@ -29,12 +47,10 @@ class _BizentraState extends State<Bizentra> {
       useMaterial3:true,visualDensity:VisualDensity.compact,
       inputDecorationTheme:const InputDecorationTheme(border:OutlineInputBorder(),isDense:true)),
     themeMode:dark?ThemeMode.dark:ThemeMode.light,
-    home:FutureBuilder<Store>(future:opening,builder:(context,snapshot){
-      if(snapshot.hasError) return Scaffold(body:Center(child:Column(mainAxisSize:MainAxisSize.min,children:[
-        const Text('Could not open local database.'),TextButton(onPressed:()=>setState(()=>opening=Store.open()),child:const Text('Retry'))])));
-      if(!snapshot.hasData) return const Scaffold(body:Center(child:CircularProgressIndicator()));
-      return Workspace(store:snapshot.data!,toggleTheme:()=>setState(()=>dark=!dark));
-    }));
+    home:locking?const Scaffold(body:Center(child:CircularProgressIndicator())):
+      session==null?UnlockPage(onUnlocked:(store){
+        if(mounted)setState(()=>session=store);else store.db.close();
+      }):Workspace(store:session!,toggleTheme:()=>setState(()=>dark=!dark),lock:lock));
 }
 
 String value(DbRow row,String key)=>row[key]?.toString()??'';
@@ -50,8 +66,8 @@ void showError(BuildContext context,Object error) {
 
 class Workspace extends StatefulWidget {
   final Store store;
-  final VoidCallback toggleTheme;
-  const Workspace({super.key,required this.store,required this.toggleTheme});
+  final VoidCallback toggleTheme,lock;
+  const Workspace({super.key,required this.store,required this.toggleTheme,required this.lock});
   @override
   State<Workspace> createState()=>_WorkspaceState();
 }
@@ -82,6 +98,19 @@ class _WorkspaceState extends State<Workspace> {
     } catch(e) {
       if(mounted){setState(()=>loading=false);showError(context,e);}
     }
+  }
+  Future<void> removeLegacy() async {
+    try{
+      if(!await LocalDatabase.hasLegacy()){
+        if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('No legacy plaintext database exists.')));return;
+      }
+      if(!mounted)return;
+      final ok=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(
+        title:const Text('Remove old plaintext database?'),
+        content:const Text('The encrypted copy is open. Verify your records and export a backup first. Removing the old database is permanent and does not remove the encrypted copy.'),
+        actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Remove old copy'))]));
+      if(ok==true){await LocalDatabase.removeLegacy();if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Old database removed.')));}
+    }catch(e){if(mounted)showError(context,e);}
   }
   Future<void> backups() async {
     final changed=await Navigator.push<bool>(context,MaterialPageRoute(builder:(_)=>BackupPage(store:store)));
@@ -242,15 +271,15 @@ class _WorkspaceState extends State<Workspace> {
     if(business==null)return Scaffold(appBar:AppBar(title:const Text('Bizentra')),body:Center(child:Padding(padding:const EdgeInsets.all(24),child:Column(mainAxisSize:MainAxisSize.min,children:[
       const Icon(Icons.storefront,size:48),const SizedBox(height:12),Text('Your business, offline.',style:Theme.of(context).textTheme.headlineSmall),
       const SizedBox(height:8),const Text('Create a local business to manage sales, purchases, stock and accounts.',textAlign:TextAlign.center),
-      const SizedBox(height:16),FilledButton(onPressed:businessForm,child:const Text('Create business')),TextButton(onPressed:backups,child:const Text('Restore backup')),TextButton(onPressed:refresh,child:const Text('Reload'))]))));
+      const SizedBox(height:16),FilledButton(onPressed:businessForm,child:const Text('Create business')),TextButton(onPressed:backups,child:const Text('Restore backup')),TextButton(onPressed:widget.lock,child:const Text('Lock app')),TextButton(onPressed:refresh,child:const Text('Reload'))]))));
     final destinations=[const NavigationDestination(icon:Icon(Icons.home_outlined),label:'Home'),const NavigationDestination(icon:Icon(Icons.receipt_long),label:'Trading'),
       const NavigationDestination(icon:Icon(Icons.inventory_2_outlined),label:'Stock'),const NavigationDestination(icon:Icon(Icons.people_outline),label:'Parties'),
       const NavigationDestination(icon:Icon(Icons.analytics_outlined),label:'Reports')];
     return Scaffold(appBar:AppBar(title:DropdownButtonHideUnderline(child:DropdownButton<String>(value:bid,isExpanded:true,
       items:businesses.map((b)=>DropdownMenuItem(value:value(b,'id'),child:Text(value(b,'name'),overflow:TextOverflow.ellipsis))).toList(),
       onChanged:(id){if(id!=null){setState((){business=businesses.firstWhere((b)=>b['id']==id);loading=true;search='';});refresh();}})),
-      actions:[PopupMenuButton<String>(onSelected:(s){if(s=='business')businessForm();if(s=='theme')widget.toggleTheme();if(s=='reload')refresh();if(s=='backup')backups();},
-        itemBuilder:(_)=>const [PopupMenuItem(value:'business',child:Text('New business')),PopupMenuItem(value:'theme',child:Text('Toggle theme')),PopupMenuItem(value:'backup',child:Text('Backup and restore')),PopupMenuItem(value:'reload',child:Text('Reload'))])]),
+      actions:[PopupMenuButton<String>(onSelected:(s){if(s=='business')businessForm();if(s=='theme')widget.toggleTheme();if(s=='reload')refresh();if(s=='backup')backups();if(s=='lock')widget.lock();if(s=='legacy')removeLegacy();},
+        itemBuilder:(_)=>const [PopupMenuItem(value:'business',child:Text('New business')),PopupMenuItem(value:'theme',child:Text('Toggle theme')),PopupMenuItem(value:'backup',child:Text('Backup and restore')),PopupMenuItem(value:'legacy',child:Text('Remove old plaintext copy')),PopupMenuItem(value:'lock',child:Text('Lock app')),PopupMenuItem(value:'reload',child:Text('Reload'))])]),
       body:LayoutBuilder(builder:(context,c){final content=tab==0?home():tab==4?reports():listPage();
         if(c.maxWidth<700)return content;
         return Row(children:[NavigationRail(selectedIndex:tab,onDestinationSelected:(i)=>setState((){tab=i;search='';}),

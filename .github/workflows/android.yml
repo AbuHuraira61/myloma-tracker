@@ -21,7 +21,7 @@ jobs:
       - name: Generate native platform scaffolding
         run: |
           flutter create --platforms=android,ios --project-name bizentra --org com.sophyxosoft --no-pub .
-          sed -i 's/android:label="bizentra"/android:label="Bizentra"/' android/app/src/main/AndroidManifest.xml
+          sed -i 's/android:label="bizentra"/android:label="Bizentra" android:allowBackup="false" android:fullBackupContent="false"/' android/app/src/main/AndroidManifest.xml
       - run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings
