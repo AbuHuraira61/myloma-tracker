@@ -1,3 +1,4 @@
+import 'package:sqflite_sqlcipher/sqflite.dart' show Transaction;
 import '../../data/store.dart';
 import '../../domain/money.dart';
 
@@ -63,7 +64,7 @@ class StockLedger {
     SELECT p.*, COALESCE(SUM(m.quantity),0) AS stock,
       COALESCE(SUM(m.value),0) AS stock_value, COUNT(m.id) AS entries
     FROM product p LEFT JOIN movement m ON m.product=p.id
-    WHERE p.business=?''';
+    WHERE p.business=? AND NOT EXISTS(SELECT 1 FROM service s WHERE s.product=p.id)''';
 
   Future<List<DbRow>> products() => store.db.rawQuery(
     '$_snapshot GROUP BY p.id ORDER BY p.name COLLATE NOCASE',
@@ -110,49 +111,109 @@ class StockLedger {
         );
       }
       final row = rows.single;
-      final change = StockChange.fromCount(row, counted, unitCost, opening);
-      final journal = change.entries;
-      validateJournal(journal);
-      final stamp = Store.now();
-      final event = {
-        'business': business,
-        'document': document,
-        'created': stamp,
-      };
-      final label = opening ? 'Opening stock' : 'Stock count';
-      final note =
-          "$label · ${row['name']} (${row['sku']}) · ${row['stock']} → $counted · ${reason.trim()}";
-      await tx.insert('document', {
-        'id': document,
-        'business': business,
-        'kind': 'expense',
-        'total': change.value.abs(),
-        'paid': change.value.abs(),
-        'note': note,
-        'created': stamp,
-      });
-      await tx.insert('movement', {
-        'id': Store.id(),
-        'document': document,
-        'product': row['id'],
-        'quantity': change.quantity,
-        'value': change.value,
-      });
-      for (final line in journal) {
-        await tx.insert('journal', {
-          'id': Store.id(),
-          'document': document,
-          'account': line.account,
-          'debit': line.debit,
-          'credit': line.credit,
-        });
-      }
-      await tx.insert('audit', {
-        ...event,
-        'id': Store.id(),
-        'action': 'stock_count',
-      });
-      await tx.insert('outbox', {...event, 'id': document, 'version': 1});
+      await _post(tx, row, counted, unitCost, opening, reason, document);
     });
+  }
+
+  Future<void> createProduct({
+    required String name,
+    required String sku,
+    required int price,
+    required int count,
+    required int cost,
+    required int reorder,
+  }) async {
+    if (name.trim().isEmpty || price <= 0 || count < 0 || reorder < 0)
+      throw StateError(
+        'Enter a product name, positive price and valid unit counts.',
+      );
+    if (count == 0 && cost != 0)
+      throw StateError('Enter the number of opening units for this cost.');
+    final id = Store.id();
+    final code =
+        sku.trim().isEmpty
+            ? 'P-' + id.substring(0, 8).toUpperCase()
+            : sku.trim();
+    await store.db.transaction((tx) async {
+      if ((await tx.query(
+        'product',
+        where: 'business=? AND sku=?',
+        whereArgs: [business, code],
+      )).isNotEmpty)
+        throw StateError('This SKU is already in the catalog.');
+      final product = {
+        'id': id,
+        'name': name.trim(),
+        'sku': code,
+        'price': price,
+        'business': business,
+        'reorder': reorder,
+      };
+      await tx.insert('product', product);
+      if (count > 0)
+        await _post(
+          tx,
+          {...product, 'stock': 0, 'entries': 0, 'stock_value': 0},
+          count,
+          cost,
+          true,
+          'Initial count',
+          Store.id(),
+        );
+    });
+  }
+
+  Future<void> _post(
+    Transaction tx,
+    DbRow row,
+    int counted,
+    int unitCost,
+    bool opening,
+    String reason,
+    String document,
+  ) async {
+    final change = StockChange.fromCount(row, counted, unitCost, opening);
+    final journal = change.entries;
+    validateJournal(journal);
+    final stamp = Store.now();
+    final event = {
+      'business': business,
+      'document': document,
+      'created': stamp,
+    };
+    final label = opening ? 'Opening stock' : 'Stock count';
+    final note =
+        "$label · ${row['name']} (${row['sku']}) · ${row['stock']} → $counted · ${reason.trim()}";
+    await tx.insert('document', {
+      'id': document,
+      'business': business,
+      'kind': 'expense',
+      'total': change.value.abs(),
+      'paid': change.value.abs(),
+      'note': note,
+      'created': stamp,
+    });
+    await tx.insert('movement', {
+      'id': Store.id(),
+      'document': document,
+      'product': row['id'],
+      'quantity': change.quantity,
+      'value': change.value,
+    });
+    for (final line in journal) {
+      await tx.insert('journal', {
+        'id': Store.id(),
+        'document': document,
+        'account': line.account,
+        'debit': line.debit,
+        'credit': line.credit,
+      });
+    }
+    await tx.insert('audit', {
+      ...event,
+      'id': Store.id(),
+      'action': 'stock_count',
+    });
+    await tx.insert('outbox', {...event, 'id': document, 'version': 1});
   }
 }

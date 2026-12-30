@@ -1,3 +1,6 @@
+# 0.8.0 (development)
+Business layouts, cash POS with receipts, services, single-form opening stock, daily operations, multi-business comparisons and schema 4 migration.
+
 # 0.7.0 (development)
 Quotations with draft conversion, account history, journal drilldown, restoration integrity checks, feature folders, held orders, scan by SKU, stock counts and adjustments, party statements, report grouping and exports, purchase discount allocation, eligible cash purchase reversal, paginated transaction search.
 

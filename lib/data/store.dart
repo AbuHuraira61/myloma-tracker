@@ -18,7 +18,7 @@ class Store {
     final database = await f.openDatabase(
       path ?? p.join(await f.getDatabasesPath(), 'bizentra.sqlite'),
       options: OpenDatabaseOptions(
-        version: 3,
+        version: 4,
         singleInstance: path != inMemoryDatabasePath,
         onConfigure: (d) async {
           await d.execute('PRAGMA foreign_keys=ON');
@@ -29,10 +29,12 @@ class Store {
           }
           await migrateV2(d);
           await migrateV3(d);
+          await migrateV4(d);
         },
         onUpgrade: (d, old, _) async {
           if (old < 2) await migrateV2(d);
           if (old < 3) await migrateV3(d);
+          if (old < 4) await migrateV4(d);
         },
       ),
     );
@@ -45,7 +47,7 @@ class Store {
     final database = await openDatabase(
       path,
       password: password,
-      version: 3,
+      version: 4,
       singleInstance: false,
       onConfigure: (d) async {
         await d.execute('PRAGMA foreign_keys=ON');
@@ -56,10 +58,12 @@ class Store {
         }
         await migrateV2(d);
         await migrateV3(d);
+        await migrateV4(d);
       },
       onUpgrade: (d, old, _) async {
         if (old < 2) await migrateV2(d);
         if (old < 3) await migrateV3(d);
+        if (old < 4) await migrateV4(d);
       },
     );
     try {
@@ -74,6 +78,17 @@ class Store {
       await database.close();
       rethrow;
     }
+  }
+
+  static Future<void> migrateV4(DatabaseExecutor d) async {
+    await d.execute(
+      'CREATE TABLE service(product TEXT PRIMARY KEY NOT NULL REFERENCES product(id))',
+    );
+    await d.execute(
+      "CREATE TABLE workspace(business TEXT PRIMARY KEY NOT NULL REFERENCES business(id), mode TEXT NOT NULL CHECK(mode IN ('Retail','Wholesale','Services','Management')))",
+    );
+    await d.execute('CREATE INDEX movement_document ON movement(document)');
+    await d.execute('CREATE INDEX audit_document ON audit(document)');
   }
 
   static const schema = [
@@ -246,8 +261,8 @@ class Store {
     return r.isEmpty
         ? null
         : Map<String, dynamic>.from(
-            jsonDecode(r.single['payload'] as String) as Map,
-          );
+          jsonDecode(r.single['payload'] as String) as Map,
+        );
   }
 
   Future<void> discardDraft(String business, bool sale) async {
@@ -300,16 +315,55 @@ class Store {
       throw StateError('Party not found.');
   }
 
-  Future<List<DbRow>> businesses() => db.query('business', orderBy: 'name');
+  Future<List<DbRow>> businesses() => db.rawQuery(
+    "SELECT b.*,COALESCE(w.mode,'Retail') AS mode FROM business b LEFT JOIN workspace w ON w.business=b.id ORDER BY b.name",
+  );
+  Future<void> setMode(String business, String mode) async {
+    await db.insert('workspace', {
+      'business': business,
+      'mode': mode,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
   Future<void> createBusiness(String name, String currency) async {
+    await createWorkspace(name, currency, 'Retail');
+  }
+
+  Future<String> createWorkspace(
+    String name,
+    String currency,
+    String mode,
+  ) async {
     if (name.trim().isEmpty ||
         !['PKR', 'USD', 'EUR', 'GBP', 'INR', 'AED'].contains(currency)) {
       throw StateError('Enter a business name and currency.');
     }
-    await db.insert('business', {
-      'id': id(),
-      'name': name.trim(),
-      'currency': currency,
+    final key = id();
+    await db.transaction((tx) async {
+      await tx.insert('business', {
+        'id': key,
+        'name': name.trim(),
+        'currency': currency,
+      });
+      await tx.insert('workspace', {'business': key, 'mode': mode});
+    });
+    return key;
+  }
+
+  Future<void> addService(String business, String name, int price) async {
+    if (name.trim().isEmpty || price <= 0 || price > 99999999999)
+      throw StateError('Enter a service name and positive rate.');
+    final key = id();
+    await db.transaction((tx) async {
+      await tx.insert('product', {
+        'id': key,
+        'business': business,
+        'name': name.trim(),
+        'sku': 'SVC-' + key.substring(0, 8).toUpperCase(),
+        'price': price,
+        'reorder': 0,
+      });
+      await tx.insert('service', {'product': key});
     });
   }
 
@@ -353,7 +407,7 @@ class Store {
   }
 
   Future<List<DbRow>> products(String business) => db.rawQuery(
-    'SELECT p.*, COALESCE(SUM(m.quantity),0) AS stock, COALESCE(SUM(m.value),0) AS stock_value '
+    'SELECT p.*, EXISTS(SELECT 1 FROM service s WHERE s.product=p.id) AS service, COALESCE(SUM(m.quantity),0) AS stock, COALESCE(SUM(m.value),0) AS stock_value '
     'FROM product p LEFT JOIN movement m ON m.product=p.id WHERE p.business=? GROUP BY p.id ORDER BY p.name',
     [business],
   );
@@ -423,6 +477,7 @@ class Store {
     String note = '',
     int discount = 0,
     int taxBasisPoints = 0,
+    bool clearDraft = true,
   }) async {
     if (lines.isEmpty || lines.length > 100)
       throw StateError('Add between 1 and 100 items.');
@@ -468,26 +523,6 @@ class Store {
         );
         if (products.isEmpty)
           throw StateError('Product not found in this business.');
-        final stock = (await tx.rawQuery(
-          'SELECT COALESCE(SUM(quantity),0) AS qty, COALESCE(SUM(value),0) AS val FROM movement WHERE product=?',
-          [line.productId],
-        )).single;
-        final qty = stock['qty'] as int;
-        final value = stock['val'] as int;
-        if (sale && qty < line.quantity)
-          throw StateError(
-            'Insufficient stock for ' + (products.single['name'] as String),
-          );
-        // Weighted-average inventory cost, with residual assigned to the final unit.
-        final lineCost = sale
-            ? (line.quantity == qty
-                  ? value
-                  : ((BigInt.from(value) * BigInt.from(line.quantity)) ~/
-                            BigInt.from(qty))
-                        .toInt())
-            : netShare(grossSoFar + line.total) - netShare(grossSoFar);
-        grossSoFar += line.total;
-        cost += lineCost;
         await tx.insert('line', {
           'id': id(),
           'document': document,
@@ -496,6 +531,37 @@ class Store {
           'quantity': line.quantity,
           'price': line.unitPrice,
         });
+        if ((await tx.query(
+          'service',
+          where: 'product=?',
+          whereArgs: [line.productId],
+        )).isNotEmpty) {
+          if (!sale)
+            throw StateError('Record purchased services as an expense.');
+          continue;
+        }
+        final stock =
+            (await tx.rawQuery(
+              'SELECT COALESCE(SUM(quantity),0) AS qty, COALESCE(SUM(value),0) AS val FROM movement WHERE product=?',
+              [line.productId],
+            )).single;
+        final qty = stock['qty'] as int;
+        final value = stock['val'] as int;
+        if (sale && qty < line.quantity)
+          throw StateError(
+            'Insufficient stock for ' + (products.single['name'] as String),
+          );
+        // Weighted-average inventory cost, with residual assigned to the final unit.
+        final lineCost =
+            sale
+                ? (line.quantity == qty
+                    ? value
+                    : ((BigInt.from(value) * BigInt.from(line.quantity)) ~/
+                            BigInt.from(qty))
+                        .toInt())
+                : netShare(grossSoFar + line.total) - netShare(grossSoFar);
+        grossSoFar += line.total;
+        cost += lineCost;
         await tx.insert('movement', {
           'id': id(),
           'document': document,
@@ -521,11 +587,12 @@ class Store {
         ],
       ];
       await _journal(tx, document, journal);
-      await tx.delete(
-        'draft',
-        where: 'business=? AND kind=?',
-        whereArgs: [business, sale ? 'sale' : 'purchase'],
-      );
+      if (clearDraft)
+        await tx.delete(
+          'draft',
+          where: 'business=? AND kind=?',
+          whereArgs: [business, sale ? 'sale' : 'purchase'],
+        );
     });
   }
 
@@ -545,10 +612,11 @@ class Store {
       if (kind != 'expense') {
         await _party(tx, business, party!);
         final account = kind == 'receipt' ? 'Receivables' : 'Payables';
-        final row = (await tx.rawQuery(
-          'SELECT COALESCE(SUM(j.debit-j.credit),0) AS balance FROM journal j JOIN document d ON d.id=j.document WHERE d.business=? AND d.party=? AND j.account=?',
-          [business, party, account],
-        )).single;
+        final row =
+            (await tx.rawQuery(
+              'SELECT COALESCE(SUM(j.debit-j.credit),0) AS balance FROM journal j JOIN document d ON d.id=j.document WHERE d.business=? AND d.party=? AND j.account=?',
+              [business, party, account],
+            )).single;
         final balance = row['balance'] as int;
         if (amount > (kind == 'receipt' ? balance : -balance))
           throw StateError('Amount exceeds outstanding balance.');

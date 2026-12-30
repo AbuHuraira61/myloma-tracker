@@ -1,3 +1,10 @@
+import '../operations/company_view.dart';
+import '../inventory/catalog_entry.dart';
+import '../operations/operations_page.dart';
+import '../pos/pos_page.dart';
+import '../quotations/quotation_book.dart';
+import '../quotations/quotation_page.dart';
+import 'workbench.dart';
 import '../accounting/account_page.dart';
 import '../accounting/ledger.dart';
 import 'package:bizentra/data/local_database.dart';
@@ -47,11 +54,11 @@ class _WorkspaceState extends State<Workspace> {
   }
 
   int revision = 0;
-  Future<void> refresh() async {
+  Future<void> refresh({String? select}) async {
     final request = ++revision;
     try {
       final bs = await store.businesses();
-      final current = business?['id'];
+      final current = select ?? business?['id'];
       final chosen =
           bs.where((b) => b['id'] == current).firstOrNull ?? bs.firstOrNull;
       final p =
@@ -146,36 +153,178 @@ class _WorkspaceState extends State<Workspace> {
     if (changed == true) await refresh();
   }
 
-  Future<void> businessForm() => form('Create business', [
-    const Field('Business name'),
-    const Field(
-      'Currency',
-      choices: ['PKR', 'USD', 'EUR', 'GBP', 'INR', 'AED'],
-    ),
-  ], (v) => store.createBusiness(v[0], v[1]));
-  Future<void> productForm() => form(
-    'New product',
-    [
-      const Field('Product name'),
-      const Field('SKU'),
-      const Field('Selling price', numeric: true, initial: '0'),
-      const Field('Low-stock threshold', numeric: true, initial: '0'),
-    ],
-    (v) => store.addProduct(
-      bid,
-      v[0],
-      v[1],
-      parseMoney(v[2]),
-      int.tryParse(v[3]) ?? -1,
-    ),
-  );
+  Future<void> businessForm() async {
+    String? created;
+    final done = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder:
+            (_) => EntryForm(
+              title: 'Create business',
+              fields: [
+                const Field('Business name'),
+                const Field(
+                  'Currency',
+                  choices: ['PKR', 'USD', 'EUR', 'GBP', 'INR', 'AED'],
+                ),
+                Field('Home layout', choices: layouts.keys.toList()),
+              ],
+              save: (v) async {
+                created = await store.createWorkspace(v[0], v[1], v[2]);
+              },
+            ),
+      ),
+    );
+    if (done == true && mounted) {
+      setState(() {
+        tab = 0;
+        loading = true;
+        search = '';
+      });
+      await refresh(select: created);
+    }
+  }
+
+  Future<void> serviceForm() async {
+    if (await catalogEntry(context, store, bid, service: true) && mounted)
+      await refresh();
+  }
+
+  String get mode => business?['mode'] as String? ?? 'Retail';
+
+  Future<void> configure() async {
+    final next = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder:
+          (c) => SafeArea(
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                const ListTile(
+                  title: Text('Choose your home layout'),
+                  subtitle: Text(
+                    'All tools stay available. This changes only this business.',
+                  ),
+                ),
+                for (final entry in layouts.entries)
+                  ListTile(
+                    selected: mode == entry.key,
+                    leading: Icon(entry.value.first.icon),
+                    title: Text(entry.key),
+                    subtitle: Text(explanations[entry.key]!),
+                    trailing:
+                        mode == entry.key
+                            ? const Icon(Icons.check_circle)
+                            : null,
+                    onTap: () => Navigator.pop(c, entry.key),
+                  ),
+              ],
+            ),
+          ),
+    );
+    if (next == null || !mounted || next == mode) return;
+    try {
+      await store.setMode(bid, next);
+      if (mounted) await refresh();
+    } catch (e) {
+      if (mounted) showError(context, e);
+    }
+  }
+
+  Future<void> visit(Widget page) async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+    if (mounted) await refresh();
+  }
+
+  Future<void> run(Task task) async {
+    final currency = value(business!, 'currency');
+    switch (task) {
+      case Task.checkout:
+        await visit(POSPage(store, bid, currency));
+      case Task.companies:
+        final id = await Navigator.push<String>(
+          context,
+          MaterialPageRoute(builder: (_) => CompanyView(store)),
+        );
+        if (id != null && mounted) {
+          setState(() {
+            tab = 0;
+            loading = true;
+            search = '';
+          });
+          await refresh(select: id);
+        }
+      case Task.control:
+        await visit(OperationsPage(store, bid, currency));
+
+      case Task.invoice:
+        await invoice(true);
+      case Task.purchase:
+        await invoice(false);
+      case Task.product:
+        await productForm();
+      case Task.service:
+        await serviceForm();
+      case Task.customer:
+        await partyForm();
+      case Task.expense:
+        await record('expense');
+      case Task.receive:
+        await record('receipt');
+      case Task.pay:
+        await record('payment');
+      case Task.counts:
+        await visit(InventoryPage(store, bid));
+      case Task.reports:
+        await visit(ReportsPage(store, bid));
+      case Task.quotes:
+        final open = await Navigator.push<bool>(
+          context,
+          MaterialPageRoute(
+            builder: (_) => QuotationPage(QuotationBook(store, bid)),
+          ),
+        );
+        if (open == true && mounted) await invoice(true);
+      case Task.contacts:
+      case Task.stock:
+      case Task.history:
+        setState(() {
+          search = '';
+          tab =
+              task == Task.contacts
+                  ? 3
+                  : task == Task.stock
+                  ? 2
+                  : 1;
+        });
+    }
+  }
+
+  Future<void> productForm() async {
+    if (await catalogEntry(context, store, bid) && mounted) await refresh();
+  }
+
   Future<void> editProduct(DbRow p) => form(
-    'Edit product',
+    p['service'] == 1 ? 'Edit service' : 'Edit product',
     [
-      Field('Product name', initial: value(p, 'name')),
+      Field(
+        p['service'] == 1 ? 'Service name' : 'Product name',
+        initial: value(p, 'name'),
+      ),
       Field('SKU', initial: value(p, 'sku')),
-      Field('Selling price', numeric: true, initial: money(number(p, 'price'))),
-      Field('Low-stock threshold', numeric: true, initial: value(p, 'reorder')),
+      Field(
+        p['service'] == 1 ? 'Rate' : 'Selling price',
+        numeric: true,
+        initial: money(number(p, 'price')),
+      ),
+      if (p['service'] != 1)
+        Field(
+          'Low-stock threshold',
+          numeric: true,
+          initial: value(p, 'reorder'),
+        ),
     ],
     (v) => store.updateProduct(
       bid,
@@ -183,7 +332,7 @@ class _WorkspaceState extends State<Workspace> {
       v[0],
       v[1],
       parseMoney(v[2]),
-      int.tryParse(v[3]) ?? -1,
+      p['service'] == 1 ? 0 : int.tryParse(v[3]) ?? -1,
     ),
   );
   Future<void> editParty(DbRow p) => form('Edit party', [
@@ -273,25 +422,6 @@ class _WorkspaceState extends State<Workspace> {
       ],
     ),
   );
-  Widget action(IconData icon, String label, VoidCallback onTap) => InkWell(
-    onTap: onTap,
-    borderRadius: BorderRadius.circular(8),
-    child: Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 23, color: Theme.of(context).colorScheme.primary),
-          const SizedBox(height: 4),
-          Text(
-            label,
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.labelSmall,
-          ),
-        ],
-      ),
-    ),
-  );
   Widget metric(String label, int n) => Container(
     padding: const EdgeInsets.all(10),
     decoration: BoxDecoration(
@@ -315,67 +445,49 @@ class _WorkspaceState extends State<Workspace> {
       ],
     ),
   );
-  Widget home() => ListView(
-    padding: const EdgeInsets.all(12),
-    children: [
-      Row(
-        children: [
-          const Icon(Icons.circle, size: 10, color: Colors.teal),
-          const SizedBox(width: 6),
-          const Expanded(child: Text('Local device · sync not available')),
-        ],
-      ),
-      heading('Business overview'),
-      GridView(
-        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 2,
-          mainAxisExtent: 44 + MediaQuery.textScalerOf(context).scale(48),
-          crossAxisSpacing: 6,
-          mainAxisSpacing: 6,
-        ),
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-
-        children: [
-          metric('Sales', -balance('Sales')),
-          metric('Cash', balance('Cash')),
-          metric('Receivables', balance('Receivables')),
-          metric('Payables', -balance('Payables')),
-        ],
-      ),
-      heading('Quick actions'),
-      GridView(
-        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 4,
-          mainAxisExtent: 48 + MediaQuery.textScalerOf(context).scale(29),
-        ),
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        children: [
-          action(Icons.point_of_sale, 'Sale', () => invoice(true)),
-          action(Icons.shopping_bag_outlined, 'Purchase', () => invoice(false)),
-          action(Icons.inventory_2_outlined, 'Product', productForm),
-          action(Icons.person_add_alt, 'Party', partyForm),
-          action(Icons.call_received, 'Receive', () => record('receipt')),
-          action(Icons.call_made, 'Pay', () => record('payment')),
-          action(Icons.receipt_long, 'Expense', () => record('expense')),
-          action(
-            Icons.analytics_outlined,
-            'Reports',
-            () => setState(() => tab = 4),
-          ),
-        ],
-      ),
-      heading(
-        'Recent transactions',
-        trailing: TextButton(
-          onPressed: () => setState(() => tab = 1),
-          child: const Text('All'),
-        ),
-      ),
-      if (documents.isEmpty) empty('No transactions yet.'),
-      ...documents.take(6).map(documentTile),
+  Widget home() => Workbench(
+    mode: mode,
+    tasks: layouts[mode]!,
+    configure: configure,
+    run: run,
+    overview: heading('Business overview', trailing: const Text('All time')),
+    metrics: [
+      metric('Sales', -balance('Sales')),
+      metric('Cash', balance('Cash')),
+      metric('Receivables', balance('Receivables')),
+      metric('Payables', -balance('Payables')),
     ],
+    recent: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (products.isEmpty)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.add_circle_outline),
+            title: Text(
+              mode == 'Services'
+                  ? 'Add your first service'
+                  : 'Add your first product',
+            ),
+            subtitle: Text(
+              mode == 'Services'
+                  ? 'Set a rate to start invoicing.'
+                  : 'Include opening units to sell immediately.',
+            ),
+            onTap: mode == 'Services' ? serviceForm : productForm,
+          ),
+        heading(
+          'Recent transactions',
+          trailing: TextButton(
+            onPressed: () => run(Task.history),
+            child: const Text('All'),
+          ),
+        ),
+        if (documents.isEmpty && products.isNotEmpty)
+          empty('No transactions yet.'),
+        ...documents.map(documentTile),
+      ],
+    ),
   );
   Widget documentTile(DbRow d) => ListTile(
     dense: true,
@@ -627,10 +739,24 @@ class _WorkspaceState extends State<Workspace> {
     padding: const EdgeInsets.all(12),
     children: [
       if (tab == 2) ...[
-        FilledButton.icon(
-          onPressed: productForm,
-          icon: const Icon(Icons.add),
-          label: const Text('New product'),
+        Row(
+          children: [
+            Expanded(
+              child: FilledButton.icon(
+                onPressed: productForm,
+                icon: const Icon(Icons.add),
+                label: const Text('Product'),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: serviceForm,
+                icon: const Icon(Icons.add),
+                label: const Text('Service'),
+              ),
+            ),
+          ],
         ),
         OutlinedButton.icon(
           icon: const Icon(Icons.fact_check_outlined),
@@ -655,17 +781,20 @@ class _WorkspaceState extends State<Workspace> {
                 subtitle: Text(
                   value(p, 'sku') + ' · ' + cash(number(p, 'price')),
                 ),
-                trailing: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text('Stock ' + value(p, 'stock')),
-                    if (number(p, 'stock') <= number(p, 'reorder'))
-                      const Text(
-                        'Low stock',
-                        style: TextStyle(color: Colors.orange),
-                      ),
-                  ],
-                ),
+                trailing:
+                    p['service'] == 1
+                        ? const Text('Service')
+                        : Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text('Stock ' + value(p, 'stock')),
+                            if (number(p, 'stock') <= number(p, 'reorder'))
+                              const Text(
+                                'Low stock',
+                                style: TextStyle(color: Colors.orange),
+                              ),
+                          ],
+                        ),
               ),
             ),
       ],
@@ -751,7 +880,7 @@ class _WorkspaceState extends State<Workspace> {
         trailing: Text(cash(balances.values.fold<int>(0, (a, b) => a + b))),
       ),
       heading('Stock valuation'),
-      for (final p in products)
+      for (final p in products.where((r) => r['service'] != 1))
         ListTile(
           dense: true,
           title: Text(value(p, 'name')),
@@ -847,6 +976,7 @@ class _WorkspaceState extends State<Workspace> {
                 setState(() {
                   business = businesses.firstWhere((b) => b['id'] == id);
                   loading = true;
+                  tab = 0;
                   search = '';
                 });
                 refresh();
@@ -855,6 +985,16 @@ class _WorkspaceState extends State<Workspace> {
           ),
         ),
         actions: [
+          IconButton(
+            tooltip: 'Point of sale',
+            onPressed: () => run(Task.checkout),
+            icon: const Icon(Icons.point_of_sale),
+          ),
+          IconButton(
+            tooltip: 'Operations',
+            onPressed: () => run(Task.control),
+            icon: const Icon(Icons.dashboard_outlined),
+          ),
           PopupMenuButton<String>(
             onSelected: (s) {
               if (s == 'business') businessForm();
@@ -898,7 +1038,7 @@ class _WorkspaceState extends State<Workspace> {
                     tile: documentTile,
                   )
                   : listPage();
-          if (c.maxWidth < 700) return content;
+          if (MediaQuery.sizeOf(context).width < 700) return content;
           return Row(
             children: [
               NavigationRail(

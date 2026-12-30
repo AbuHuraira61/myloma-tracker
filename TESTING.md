@@ -38,3 +38,6 @@ gradle --no-daemon assembleDebug -Ptarget-platform=android-arm64 -Psplit-per-abi
 ```
 
 Build successful. ARM64 debug APK, com.sophyxosoft.bizentra, version 0.7.0, split version code 2007, minimum API 24. 90,276,955 bytes. SHA-256 dfd97b952907b1ebf79208428d21436840b11982a978f3612bc4242e6a9c092d. Android apksigner verified v2 signing. Archive integrity passed. Flutter and SQLCipher native libraries were present. This does not validate device execution or encryption. Earlier universal builds failed under local memory limits. GitHub Actions status unavailable. Only this ARM64 build is confirmed.
+
+## 0.8.0
+Dart analysis clean. All 42 local Flutter tests passed serially, including a file-backed v3 to v4 transition, backup restoration, independent POS and invoice state, service sales, rollback, company scope and layout navigation. Additional Flutter rendering checks used isolated sample records. Android ARM64 debug build passed, package com.sophyxosoft.bizentra, split version code 2008, minimum API 24. Certificate matches 0.7.0, APK signature and ZIP checks passed. SHA-256 efce15ef89697e82b05e711ee754f0d5f076e03db76b7edd1b15a25b7bb9b9e9. Physical Android upgrade, native encryption, scanner and printing remain unverified.

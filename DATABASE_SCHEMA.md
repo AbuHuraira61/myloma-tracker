@@ -8,3 +8,6 @@ Immutable allocation(payment,invoice,amount) with composite primary key and fore
 The mobile path uses SQLCipher and keeps schema version 3. Named held orders use draft.kind = held:<sale or purchase>:<document UUID>. Physical counts use one movement linked to a non-cash expense record with audit.action = stock_count. See BUSINESS_RULES.md for interpretation. Independent reporting should use the signed journal entries.
 
 Quotation snapshots use draft.kind = quote:<reserved sale UUID>. An invoice with the same business and ID marks the quote invoiced. Restoring a backup also checks for missing audit entries and ensures the net inventory journal amount matches movement value per document.
+
+## Schema 4
+workspace(business,mode) stores a per-business home preference. Missing rows use Retail. service(product) marks non-stock sale items. Legacy products remain stock items. Added movement and audit document indexes. Backup includes both tables and rejects stock movements on service items. Earlier backup formats remain readable. Schema downgrade is unsupported.

@@ -109,6 +109,8 @@ class BackupService {
     'reversal',
     'outbox',
     'allocation',
+    'service',
+    'workspace',
   ];
   Future<Map<String, Object?>> snapshot() => store.db.transaction((tx) async {
     final data = <String, Object?>{};
@@ -118,17 +120,24 @@ class BackupService {
         throw StateError('This database exceeds the supported backup size.');
       data[table] = rows;
     }
-    return {'schema': 3, 'created': Store.now(), 'tables': data};
+    return {'schema': 4, 'created': Store.now(), 'tables': data};
   });
 
   /// No merge or overwrite. All writes and checks succeed together or roll back.
   Future<void> restore(Map<String, dynamic> snapshot) async {
-    if (![2, 3].contains(snapshot['schema']) || snapshot['tables'] is! Map)
+    if (![2, 3, 4].contains(snapshot['schema']) || snapshot['tables'] is! Map)
       throw const FormatException('Unsupported database schema.');
     final data = Map<String, dynamic>.from(snapshot['tables'] as Map);
     final legacy = snapshot['schema'] == 2;
     final inputTables =
-        legacy ? tables.where((t) => t != 'allocation').toList() : tables;
+        tables
+            .where(
+              (t) =>
+                  (!legacy || t != 'allocation') &&
+                  (snapshot['schema'] == 4 ||
+                      !['service', 'workspace'].contains(t)),
+            )
+            .toList();
     if (data.length != inputTables.length ||
         !inputTables.every(data.containsKey))
       throw const FormatException('Incomplete backup.');
@@ -158,6 +167,10 @@ class BackupService {
           await tx.insert(table, values);
         }
       }
+      if ((await tx.rawQuery(
+        "SELECT s.product FROM service s JOIN movement m ON m.product=s.product LIMIT 1",
+      )).isNotEmpty)
+        throw const FormatException('Services cannot have stock movements.');
       if (legacy) await Store.backfillAllocations(tx);
       final allocationMismatch = await tx.rawQuery(
         "SELECT a.payment FROM allocation a JOIN document p ON p.id=a.payment JOIN document i ON i.id=a.invoice WHERE p.business<>i.business OR p.party IS NULL OR p.party<>i.party OR NOT ((p.kind='receipt' AND i.kind='sale') OR (p.kind='payment' AND i.kind='purchase')) LIMIT 1",

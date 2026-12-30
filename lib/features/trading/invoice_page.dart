@@ -1,3 +1,4 @@
+import '../inventory/catalog_entry.dart';
 import '../quotations/quotation_book.dart';
 import 'held_orders.dart';
 import 'dart:async';
@@ -74,7 +75,8 @@ class _InvoicePageState extends State<InvoicePage> with WidgetsBindingObserver {
               : await widget.store.loadDraft(widget.business, widget.sale);
       if (mounted)
         setState(() {
-          products = p;
+          products =
+              widget.sale ? p : p.where((row) => row['service'] != 1).toList();
           parties =
               a
                   .where(
@@ -350,31 +352,23 @@ class _InvoicePageState extends State<InvoicePage> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> addProduct() async {
-    final ok = await Navigator.push<bool>(
-      context,
-      MaterialPageRoute(
-        builder:
-            (_) => EntryForm(
-              title: 'New product',
-              fields: const [
-                Field('Name'),
-                Field('SKU'),
-                Field('Selling price', numeric: true, initial: '0'),
-                Field('Reorder level', numeric: true, initial: '0'),
-              ],
-              save:
-                  (v) => widget.store.addProduct(
-                    widget.business,
-                    v[0],
-                    v[1],
-                    parseMoney(v[2]),
-                    int.tryParse(v[3]) ?? -1,
-                  ),
-            ),
-      ),
-    );
-    if (ok == true) await load();
+  Future<void> addProduct({bool service = false}) async {
+    final before = products.map((p) => p['id']).toSet();
+    if (!await catalogEntry(
+          context,
+          widget.store,
+          widget.business,
+          service: service,
+        ) ||
+        !mounted)
+      return;
+    await load();
+    if (!mounted) return;
+    final added = products.where((p) => !before.contains(p['id'])).toList();
+    if (added.length == 1 && cart.length < 100) {
+      cart.add(CartRow(added.single, widget.sale));
+      changed();
+    }
   }
 
   Future<void> addParty() async {
@@ -506,9 +500,20 @@ class _InvoicePageState extends State<InvoicePage> with WidgetsBindingObserver {
                       child: OutlinedButton.icon(
                         onPressed: saving ? null : pickProduct,
                         icon: const Icon(Icons.search),
-                        label: const Text('Find product / SKU'),
+                        label: Text(
+                          widget.sale
+                              ? 'Product or service'
+                              : 'Find product / SKU',
+                        ),
                       ),
                     ),
+                    if (widget.sale)
+                      IconButton(
+                        tooltip: 'New service',
+                        icon: const Icon(Icons.design_services_outlined),
+                        onPressed:
+                            saving ? null : () => addProduct(service: true),
+                      ),
                     IconButton(
                       tooltip: 'New product',
                       onPressed: saving ? null : addProduct,

@@ -60,7 +60,9 @@ class _ProductPickerState extends State<ProductPicker> {
                       dense: true,
                       title: Text(value(p, 'name')),
                       subtitle: Text(
-                        value(p, 'sku') + ' · Stock ' + value(p, 'stock'),
+                        p['service'] == 1
+                            ? 'Service'
+                            : value(p, 'sku') + ' · Stock ' + value(p, 'stock'),
                       ),
                       trailing: Text(
                         widget.currency + ' ' + money(number(p, 'price')),

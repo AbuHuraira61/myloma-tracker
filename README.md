@@ -23,3 +23,14 @@ See REQUIREMENTS_MATRIX.md, PROJECT_PROGRESS.md, SECURITY.md and KNOWN_LIMITATIO
 - Stock → Count and adjust stock. Record opening units before the first movement or enter a new count with a reason.
 - Parties → tap a party to open the statement and invoice aging.
 - Reports → Reports by date. Tap an account in the trial balance for its ledger, or open a transaction and expand Journal entries.
+
+## 0.8 workspace
+
+Choose Retail, Wholesale, Services or Management when creating a business. Switch using the layout control on Home. All tools remains available across layouts. A layout is a shortcut preference, never a permission boundary.
+
+- Retail opens a dedicated cash counter. Add goods with opening units and cost in one form. Tap items or use a keyboard scanner, review quantity, enter tender and confirm. Print the receipt or start the next sale. On wide screens the cart sits beside the catalog.
+- Wholesale prioritizes invoices, purchases, receipts and supplier payments.
+- Services supports rates per hour, job or session with whole-unit quantities. Add a service directly from the sale editor. Services never change stock.
+- Management opens Operations for today's sales and cash movement, customer collections, supplier payments, stock alerts and recent activity. All businesses compares local records by currency.
+
+Back up the database before upgrading. Schema 4 reads schema 2 and 3 backups. Older app versions cannot open the upgraded database. A live POS cart is in memory. Use the regular invoice editor for held orders, credit, tax or discount workflows.
