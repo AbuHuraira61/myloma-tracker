@@ -1,6 +1,8 @@
+# 0.4.0 (unverified)
+Invoice-level payment allocation, outstanding balances, deterministic legacy migration and backup compatibility.
 # 0.3.0 (unverified)
-Password-encrypted local backup export and empty-installation restoration, integrity checks, regression tests, and public Uni Invoice reference study.
+Encrypted local backup and atomic empty-installation restore.
 # 0.2.0 (unverified)
-Schema v2, invoice discount/tax, drafts, editing, limited reversals, append-only ledgers, transactional outbox.
+Tax, discount, drafts, editing, limited reversals and outbox.
 # 0.1.0
 Initial offline trading foundation and CI.

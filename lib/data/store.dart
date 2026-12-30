@@ -17,12 +17,13 @@ class Store {
     final f = factory ?? databaseFactory;
     final database = await f.openDatabase(
       path ?? p.join(await f.getDatabasesPath(), 'bizentra.sqlite'),
-      options: OpenDatabaseOptions(version: 2,singleInstance:path!=inMemoryDatabasePath,
+      options: OpenDatabaseOptions(version: 3,singleInstance:path!=inMemoryDatabasePath,
         onConfigure: (d) async { await d.execute('PRAGMA foreign_keys=ON'); },
         onCreate: (d, _) async {
           for (final statement in schema) { await d.execute(statement); }
           await migrateV2(d);
-        }, onUpgrade: (d, old, _) async { if(old<2) await migrateV2(d); }),
+          await migrateV3(d);
+        }, onUpgrade: (d, old, _) async { if(old<2) await migrateV2(d); if(old<3)await migrateV3(d); }),
     );
     return Store(database);
   }
@@ -59,6 +60,55 @@ class Store {
     }
     await d.execute('INSERT INTO outbox(id,business,document,version,created) SELECT id,business,id,1,created FROM document');
   }
+  static Future<void> migrateV3(DatabaseExecutor d) async {
+    await d.execute('CREATE TABLE allocation(payment TEXT NOT NULL REFERENCES document(id), invoice TEXT NOT NULL REFERENCES document(id), amount INTEGER NOT NULL CHECK(amount>0), PRIMARY KEY(payment,invoice), CHECK(payment<>invoice))');
+    await d.execute('CREATE INDEX allocation_invoice ON allocation(invoice)');
+    for(final operation in ['UPDATE','DELETE']){
+      await d.execute("CREATE TRIGGER immutable_allocation_$operation BEFORE $operation ON allocation BEGIN SELECT RAISE(ABORT,'Posted allocation is immutable'); END");
+    }
+    await backfillAllocations(d);
+  }
+  static Future<void> backfillAllocations(DatabaseExecutor d) async {
+    // Preserve legacy aggregate settlements using deterministic oldest-first allocation.
+    final old=await d.query('document',where:"kind IN ('receipt','payment')",orderBy:'created,rowid');
+    for(final payment in old){
+      await _allocate(d,payment['business'] as String,payment['party'] as String,payment['id'] as String,
+        payment['kind']=='receipt',payment['total'] as int, null);
+    }
+  }
+  static Future<List<DbRow>> _outstanding(DatabaseExecutor d,String business,String party,bool sale) => d.rawQuery(
+    'SELECT d.*, d.total-d.paid-COALESCE(SUM(a.amount),0) AS outstanding FROM document d '
+    'LEFT JOIN allocation a ON a.invoice=d.id WHERE d.business=? AND d.party=? AND d.kind=? '
+    'GROUP BY d.id HAVING outstanding>0 ORDER BY d.created,d.rowid',[business,party,sale?'sale':'purchase']);
+  Future<List<DbRow>> outstanding(String business,String party,bool sale)=>_outstanding(db,business,party,sale);
+
+  static Future<void> _allocate(DatabaseExecutor d,String business,String party,String payment,bool sale,int amount,Map<String,int>? requested) async {
+    final open=await _outstanding(d,business,party,sale);
+    final available={for(final r in open) r['id'] as String:r['outstanding'] as int};
+    final allocations=<String,int>{};
+    if(requested!=null){
+      if(requested.isEmpty||requested.values.any((a)=>a<=0)||requested.values.fold<int>(0,(a,b)=>a+b)!=amount)throw StateError('Allocate the full payment to outstanding invoices.');
+      for(final entry in requested.entries){
+        if(entry.value>(available[entry.key]??0))throw StateError('An allocation exceeds the outstanding amount or belongs to another party.');
+        allocations[entry.key]=entry.value;
+      }
+    }else{
+      var remaining=amount;
+      for(final entry in available.entries){
+        if(remaining==0)break;
+        final applied=remaining<entry.value?remaining:entry.value;
+        allocations[entry.key]=applied;remaining-=applied;
+      }
+      if(remaining!=0)throw StateError('Amount exceeds outstanding invoices.');
+    }
+    for(final entry in allocations.entries){
+      await d.insert('allocation',{'payment':payment,'invoice':entry.key,'amount':entry.value});
+    }
+  }
+  Future<List<DbRow>> allocations(String business,String document)=>db.rawQuery(
+    'SELECT a.*, p.created AS payment_date, i.created AS invoice_date FROM allocation a JOIN document p ON p.id=a.payment JOIN document i ON i.id=a.invoice WHERE p.business=? AND i.business=? AND (a.payment=? OR a.invoice=?) ORDER BY p.created',
+    [business,business,document,document]);
+
   Future<void> saveDraft(String business,bool sale,Map<String,Object?> payload) async {
     await db.insert('draft',{'business':business,'kind':sale?'sale':'purchase','payload':jsonEncode(payload),'updated':now()},conflictAlgorithm:ConflictAlgorithm.replace);
   }
@@ -106,7 +156,7 @@ class Store {
     [business]);
   Future<List<DbRow>> parties(String business) => db.query('party', where:'business=?', whereArgs:[business], orderBy:'name');
   Future<List<DbRow>> documents(String business, {int limit=100}) => db.rawQuery(
-    'SELECT d.*, p.name AS party_name, r.original AS reversal_of, o.replacement AS reversed_by FROM document d LEFT JOIN party p ON p.id=d.party LEFT JOIN reversal r ON r.replacement=d.id LEFT JOIN reversal o ON o.original=d.id '
+    'SELECT d.*, p.name AS party_name, r.original AS reversal_of, o.replacement AS reversed_by, d.total-d.paid-COALESCE((SELECT SUM(a.amount) FROM allocation a WHERE a.invoice=d.id),0) AS outstanding FROM document d LEFT JOIN party p ON p.id=d.party LEFT JOIN reversal r ON r.replacement=d.id LEFT JOIN reversal o ON o.original=d.id '
     'WHERE d.business=? ORDER BY d.created DESC LIMIT ?', [business,limit]);
 
   Future<List<DbRow>> documentLines(String document) => db.query('line', where:'document=?',whereArgs:[document]);
@@ -182,7 +232,7 @@ class Store {
   }
 
   Future<void> postMoney({required String business,required String document,required String kind,
-    required int amount,String? party,required String note}) async {
+    required int amount,String? party,required String note,Map<String,int>? allocations}) async {
     if(amount<=0 || !['expense','receipt','payment'].contains(kind)) throw StateError('Enter a valid amount.');
     if(kind!='expense' && party==null) throw StateError('Select a party.');
     await db.transaction((tx) async {
@@ -194,6 +244,7 @@ class Store {
         if(amount>(kind=='receipt'?balance:-balance)) throw StateError('Amount exceeds outstanding balance.');
       }
       await _document(tx,business,document,kind,party,amount,amount,note);
+      if(kind!='expense')await _allocate(tx,business,party!,document,kind=='receipt',amount,allocations);
       await _journal(tx,document, switch(kind) {
         'expense'=>[JournalLine('Expenses',amount,0),JournalLine('Cash',0,amount)],
         'receipt'=>[JournalLine('Cash',amount,0),JournalLine('Receivables',0,amount)],

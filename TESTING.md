@@ -1,2 +1,4 @@
 # Verification
 Tests authored: integer money, balanced journal, invalid quantities, purchase/sale/payment integration, stock rollback, duplicate prevention, cross-business checks, widget form validation, tax rounding and sale reversal, draft persistence, append-only journal and v1-to-v2 migration. Flutter/Dart not installed in local execution environment; GitHub Actions queued at last inspection. No executed test results available yet. Additional backup tests authored for encrypted round trip, wrong password, corruption, atomic restore, nonempty rejection and invalid ledger rollback. No executed UI device, security, hardware, backup/restore, performance or iOS tests completed.
+
+Schema v3 payment allocation tests authored: explicit application, FIFO across invoices, over-allocation rejection and rollback, aggregate receivables reconciliation. Not executed yet.

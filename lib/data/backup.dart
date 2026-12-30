@@ -42,7 +42,7 @@ class BackupCodec {
 class BackupService {
   final Store store;
   BackupService(this.store);
-  static const tables=['business','product','party','document','line','movement','journal','audit','draft','reversal','outbox'];
+  static const tables=['business','product','party','document','line','movement','journal','audit','draft','reversal','outbox','allocation'];
   Future<Map<String,Object?>> snapshot()=>store.db.transaction((tx)async{
     final data=<String,Object?>{};
     for(final table in tables){
@@ -50,18 +50,20 @@ class BackupService {
       if(rows.length>100000)throw StateError('This database exceeds the supported backup size.');
       data[table]=rows;
     }
-    return {'schema':2,'created':Store.now(),'tables':data};
+    return {'schema':3,'created':Store.now(),'tables':data};
   });
   /// No merge or overwrite. All writes and checks succeed together or roll back.
   Future<void> restore(Map<String,dynamic> snapshot) async {
-    if(snapshot['schema']!=2||snapshot['tables'] is! Map) throw const FormatException('Unsupported database schema.');
+    if(![2,3].contains(snapshot['schema'])||snapshot['tables'] is! Map) throw const FormatException('Unsupported database schema.');
     final data=Map<String,dynamic>.from(snapshot['tables'] as Map);
-    if(data.length!=tables.length||!tables.every(data.containsKey))throw const FormatException('Incomplete backup.');
+    final legacy=snapshot['schema']==2;
+    final inputTables=legacy?tables.where((t)=>t!='allocation').toList():tables;
+    if(data.length!=inputTables.length||!inputTables.every(data.containsKey))throw const FormatException('Incomplete backup.');
     await store.db.transaction((tx)async{
       for(final table in tables){
         if((await tx.rawQuery('SELECT COUNT(*) AS n FROM $table')).single['n']!=0)throw StateError('Restore is only allowed on an empty installation.');
       }
-      for(final table in tables){
+      for(final table in inputTables){
         final rows=data[table];
         if(rows is! List||rows.length>100000)throw const FormatException('Invalid backup table.');
         final columns=(await tx.rawQuery('PRAGMA table_info($table)')).map((r)=>r['name'] as String).toSet();
@@ -72,6 +74,12 @@ class BackupService {
           await tx.insert(table,values);
         }
       }
+      if(legacy)await Store.backfillAllocations(tx);
+      final allocationMismatch=await tx.rawQuery("SELECT a.payment FROM allocation a JOIN document p ON p.id=a.payment JOIN document i ON i.id=a.invoice WHERE p.business<>i.business OR p.party IS NULL OR p.party<>i.party OR NOT ((p.kind='receipt' AND i.kind='sale') OR (p.kind='payment' AND i.kind='purchase')) LIMIT 1");
+      if(allocationMismatch.isNotEmpty)throw const FormatException('Invalid payment allocation.');
+      final overallocated=await tx.rawQuery('SELECT d.id FROM document d JOIN allocation a ON a.invoice=d.id GROUP BY d.id HAVING SUM(a.amount)>d.total-d.paid LIMIT 1');
+      final unsettled=await tx.rawQuery("SELECT d.id FROM document d LEFT JOIN allocation a ON a.payment=d.id WHERE d.kind IN ('receipt','payment') GROUP BY d.id HAVING COALESCE(SUM(a.amount),0)<>d.total LIMIT 1");
+      if(overallocated.isNotEmpty||unsettled.isNotEmpty)throw const FormatException('Payment allocation totals are invalid.');
       if((await tx.rawQuery('PRAGMA foreign_key_check')).isNotEmpty)throw const FormatException('Backup contains broken references.');
       final unbalanced=await tx.rawQuery('SELECT d.id FROM document d LEFT JOIN journal j ON j.document=d.id GROUP BY d.id HAVING COUNT(j.id)<2 OR COALESCE(SUM(j.debit-j.credit),0)<>0 LIMIT 1');
       if(unbalanced.isNotEmpty)throw const FormatException('Backup contains unbalanced accounting entries.');

@@ -3,6 +3,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'data/store.dart';
 import 'ui/backup_page.dart';
+import 'ui/settlement_page.dart';
 import 'domain/money.dart';
 
 void main() {
@@ -115,6 +116,11 @@ class _WorkspaceState extends State<Workspace> {
     if(done==true)await refresh();
   }
   Future<void> record(String kind) async {
+    if(kind!='expense'){
+      final result=await Navigator.push<bool>(context,MaterialPageRoute(builder:(_)=>SettlementPage(store:store,business:bid,currency:value(business!,'currency'),receipt:kind=='receipt')));
+      if(result==true)await refresh();
+      return;
+    }
     final eligible=parties.where((p)=>p['role']=='both'||p['role']==(kind=='receipt'?'customer':'supplier')).toList();
     if(kind!='expense'&&eligible.isEmpty){showError(context,StateError('Add an appropriate party first.'));return;}
     final fields=[if(kind!='expense') Field('Party',choices:eligible.map((p)=>value(p,'name')+' · '+value(p,'id')).toList()),
@@ -153,7 +159,7 @@ class _WorkspaceState extends State<Workspace> {
   Widget documentTile(DbRow d)=>ListTile(dense:true,contentPadding:EdgeInsets.zero,
     leading:CircleAvatar(radius:18,child:Icon(d['kind']=='sale'?Icons.arrow_downward:Icons.receipt_long,size:18)),
     title:Text(documentName(d)+' · '+(d['party_name']?.toString()??'Cash')),
-    subtitle:Text(value(d,'created').split('T').first),
+    subtitle:Text(value(d,'created').split('T').first+(number(d,'outstanding')>0?' · Due '+cash(number(d,'outstanding')):'')),
     trailing:Text(cash(number(d,'total'))),onTap:()=>documentDetail(d));
   String documentName(DbRow d)=>kindName(value(d,'kind'))+(d['reversal_of']!=null?' reversal':d['reversed_by']!=null?' (reversed)':'');
   Future<void> reverseDocument(DbRow d) async {
@@ -164,6 +170,7 @@ class _WorkspaceState extends State<Workspace> {
   Future<void> documentDetail(DbRow d) async {
     try {
       final lines=await store.documentLines(value(d,'id'));
+      final allocations=await store.allocations(bid,value(d,'id'));
       if(!mounted)return;
       await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>Scaffold(
         appBar:AppBar(title:Text(documentName(d)),actions:[IconButton(tooltip:'Print or share PDF',icon:const Icon(Icons.print),onPressed:()async{
@@ -184,6 +191,9 @@ class _WorkspaceState extends State<Workspace> {
           ...lines.map((l)=>ListTile(title:Text(value(l,'name')),subtitle:Text(value(l,'quantity')+' × '+cash(number(l,'price'))),
             trailing:Text(cash(number(l,'quantity')*number(l,'price'))))),
           const Divider(),Text('Discount: '+cash(number(d,'discount'))),Text('Tax: '+cash(number(d,'tax'))),Text('Total: '+cash(number(d,'total'))),Text('Paid at posting: '+cash(number(d,'paid'))),Text(value(d,'note')),
+          if(['sale','purchase'].contains(d['kind'])&&d['reversal_of']==null) Text('Outstanding: '+cash(number(d,'outstanding'))),
+          if(allocations.isNotEmpty)const Padding(padding:EdgeInsets.only(top:12),child:Text('Payment allocations',style:TextStyle(fontWeight:FontWeight.bold))),
+          for(final a in allocations)ListTile(dense:true,title:Text(a['invoice']==d['id']?'Payment '+value(a,'payment').substring(0,8):'Invoice '+value(a,'invoice').substring(0,8)),subtitle:Text(value(a,'payment_date').split('T').first),trailing:Text(cash(number(a,'amount')))),
           if(d['reversal_of']!=null) Text('Reverses '+value(d,'reversal_of')),
           if(d['reversed_by']!=null) Text('Reversed by '+value(d,'reversed_by')),
           if(d['reversal_of']==null&&d['reversed_by']==null&&['sale','expense'].contains(d['kind'])&&d['paid']==d['total'])
