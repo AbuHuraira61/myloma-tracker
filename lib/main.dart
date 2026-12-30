@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
@@ -346,7 +347,7 @@ class InvoicePage extends StatefulWidget {
   @override
   State<InvoicePage> createState()=>_InvoicePageState();
 }
-class _InvoicePageState extends State<InvoicePage>{
+class _InvoicePageState extends State<InvoicePage> with WidgetsBindingObserver {
   List<DbRow> products=[],parties=[];
   final cart=<CartRow>[];
   final paid=TextEditingController();
@@ -354,11 +355,14 @@ class _InvoicePageState extends State<InvoicePage>{
   String docId=Store.id();
   final discount=TextEditingController(text:'0');
   final tax=TextEditingController(text:'0');
-  bool restored=false;
+  bool restored=false,finished=false,dirty=false;
+  Timer? draftTimer;
+  Future<void> draftWrites=Future.value();
+  String draftStatus='';
   String? party;
   bool loading=true,saving=false,fullPayment=true;
   @override
-  void initState(){super.initState();load();}
+  void initState(){super.initState();WidgetsBinding.instance.addObserver(this);load();}
   Future<void> load()async{
     try{
       final p=await widget.store.products(widget.business);final a=await widget.store.parties(widget.business);
@@ -385,24 +389,64 @@ class _InvoicePageState extends State<InvoicePage>{
   }
   InvoiceTotals? get totals{try{return InvoiceTotals(cart.fold<int>(0,(a,r)=>a+r.line.total),widget.sale?parseMoney(discount.text):0,parseMoney(tax.text));}catch(_){return null;}}
   int? get total=>totals?.total;
+  Map<String,Object?> snapshot()=>{'id':docId,'party':party,'paid':paid.text,'note':note.text,
+    'discount':discount.text,'tax':tax.text,'fullPayment':fullPayment,
+    'items':cart.map((r)=>{'product':value(r.product,'id'),'qty':r.qty.text,'price':r.price.text}).toList()};
+  Future<void> enqueueDraft(Map<String,Object?> payload){
+    final next=draftWrites.then((_)=>widget.store.saveDraft(widget.business,widget.sale,payload));
+    draftWrites=next.then<void>((_){if(mounted&&!finished&&!dirty)setState(()=>draftStatus='Draft saved locally');},
+      onError:(Object e,StackTrace stack){if(mounted&&!finished)setState((){dirty=true;draftStatus='Draft not saved — retry';});});
+    return next;
+  }
+  void changed(){
+    if(!mounted||!restored||finished||saving)return;
+    setState((){dirty=true;draftStatus='Saving draft…';});
+    draftTimer?.cancel();
+    draftTimer=Timer(const Duration(milliseconds:350),flushDraft);
+  }
+  void flushDraft(){
+    draftTimer?.cancel();
+    if(!dirty||finished||saving)return;
+    dirty=false;
+    unawaited(enqueueDraft(snapshot()).catchError((Object _){}));
+  }
+  @override void didChangeAppLifecycleState(AppLifecycleState state){
+    if(state==AppLifecycleState.paused||state==AppLifecycleState.inactive||state==AppLifecycleState.hidden)flushDraft();
+  }
   Future<void> saveDraft() async {
     if(saving)return;
     setState(()=>saving=true);
+    draftTimer?.cancel();
     try{
-      await widget.store.saveDraft(widget.business,widget.sale,{'id':docId,'party':party,'paid':paid.text,'note':note.text,
-        'discount':discount.text,'tax':tax.text,'fullPayment':fullPayment,
-        'items':cart.map((r)=>{'product':value(r.product,'id'),'qty':r.qty.text,'price':r.price.text}).toList()});
+      dirty=false;
+      await enqueueDraft(snapshot());
+      finished=true;
       if(mounted)Navigator.pop(context,true);
-    }catch(e){if(mounted){showError(context,e);setState(()=>saving=false);}}
+    }catch(e){if(mounted){showError(context,e);setState((){saving=false;dirty=true;});}}
   }
   Future<void> discard() async {
     if(saving)return;
     setState(()=>saving=true);
-    try{await widget.store.discardDraft(widget.business,widget.sale);if(mounted)Navigator.pop(context);}
-    catch(e){if(mounted){showError(context,e);setState(()=>saving=false);}}
+    draftTimer?.cancel();
+    try{
+      await draftWrites;
+      await widget.store.discardDraft(widget.business,widget.sale);
+      finished=true;dirty=false;
+      if(mounted)Navigator.pop(context);
+    }catch(e){if(mounted){showError(context,e);setState(()=>saving=false);}}
   }
   @override
-  void dispose(){for(final r in cart){r.dispose();}paid.dispose();note.dispose();discount.dispose();tax.dispose();super.dispose();}
+  void dispose(){
+    WidgetsBinding.instance.removeObserver(this);
+    draftTimer?.cancel();
+    if(dirty&&!finished&&!saving)unawaited(enqueueDraft(snapshot()).catchError((Object _){}));
+    for(final r in cart){r.dispose();}paid.dispose();note.dispose();discount.dispose();tax.dispose();super.dispose();
+  }
+  Future<void> pickProduct()async{
+    final product=await showModalBottomSheet<DbRow>(context:context,isScrollControlled:true,useSafeArea:true,
+      builder:(_)=>ProductPicker(products:products,currency:widget.currency));
+    if(product!=null&&mounted){setState(()=>cart.add(CartRow(product,widget.sale)));changed();}
+  }
   Future<void> addProduct()async{
     final ok=await Navigator.push<bool>(context,MaterialPageRoute(builder:(_)=>EntryForm(title:'New product',
       fields:const [Field('Name'),Field('SKU'),Field('Selling price',numeric:true,initial:'0'),Field('Reorder level',numeric:true,initial:'0')],
@@ -417,41 +461,67 @@ class _InvoicePageState extends State<InvoicePage>{
   Future<void> submit()async{
     if(saving)return;
     setState(()=>saving=true);
-    try{final lines=cart.map((r)=>r.line).toList();await widget.store.postInvoice(business:widget.business,document:docId,sale:widget.sale,party:party,
+    draftTimer?.cancel();
+    try{await draftWrites;final lines=cart.map((r)=>r.line).toList();await widget.store.postInvoice(business:widget.business,document:docId,sale:widget.sale,party:party,
       lines:lines,paid:fullPayment?(total??0):parseMoney(paid.text),note:note.text,discount:widget.sale?parseMoney(discount.text):0,taxBasisPoints:parseMoney(tax.text));
+      finished=true;dirty=false;
       if(mounted)Navigator.pop(context,true);
-    }catch(e){if(mounted){showError(context,e);setState(()=>saving=false);}}
+    }catch(e){if(mounted){showError(context,e);setState(()=>saving=false);changed();}}
   }
   @override
   Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:Text(widget.sale?'New sale':'New purchase'),actions:[PopupMenuButton<String>(onSelected:(s){if(s=='draft')saveDraft();if(s=='discard')discard();},itemBuilder:(_)=>const [PopupMenuItem(value:'draft',child:Text('Save draft')),PopupMenuItem(value:'discard',child:Text('Discard draft'))])]),
     body:loading?const Center(child:CircularProgressIndicator()):ListView(padding:const EdgeInsets.all(12),children:[
       Row(children:[Expanded(child:DropdownButtonFormField<String>(value:party,isExpanded:true,decoration:const InputDecoration(labelText:'Party'),
         items:[const DropdownMenuItem<String>(value:null,child:Text('Cash / no party')), ...parties.map((p)=>DropdownMenuItem(value:value(p,'id'),child:Text(value(p,'name'),overflow:TextOverflow.ellipsis)))],
-        onChanged:saving?null:(s)=>setState(()=>party=s))),IconButton(tooltip:'New party',onPressed:saving?null:addParty,icon:const Icon(Icons.person_add_alt))]),
+        onChanged:saving?null:(s){setState(()=>party=s);changed();})),IconButton(tooltip:'New party',onPressed:saving?null:addParty,icon:const Icon(Icons.person_add_alt))]),
       const SizedBox(height:12),
-      Row(children:[Expanded(child:DropdownButtonFormField<String>(key:ValueKey(cart.length),isExpanded:true,decoration:const InputDecoration(labelText:'Add product'),
-        items:products.map((p)=>DropdownMenuItem(value:value(p,'id'),child:Text(value(p,'name')+' · '+value(p,'stock'),overflow:TextOverflow.ellipsis))).toList(),
-        onChanged:saving?null:(s){if(s!=null)setState(()=>cart.add(CartRow(products.firstWhere((p)=>p['id']==s),widget.sale)));})),
+      Row(children:[Expanded(child:OutlinedButton.icon(onPressed:saving?null:pickProduct,icon:const Icon(Icons.search),label:const Text('Find product / SKU'))),
         IconButton(tooltip:'New product',onPressed:saving?null:addProduct,icon:const Icon(Icons.add_box_outlined))]),
+      if(draftStatus.isNotEmpty)Padding(padding:const EdgeInsets.only(top:4),child:Text(draftStatus,style:Theme.of(context).textTheme.labelSmall)),
       const SizedBox(height:8),
       for(final r in cart) Card(key:ObjectKey(r),child:Padding(padding:const EdgeInsets.all(8),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         Row(children:[Expanded(child:Text(value(r.product,'name'),style:const TextStyle(fontWeight:FontWeight.w600))),
-          IconButton(tooltip:'Remove item',onPressed:saving?null:()=>setState((){cart.remove(r);r.dispose();}),icon:const Icon(Icons.close))]),
+          IconButton(tooltip:'Remove item',onPressed:saving?null:(){setState((){cart.remove(r);r.dispose();});changed();},icon:const Icon(Icons.close))]),
         Row(children:[Expanded(child:TextField(controller:r.qty,enabled:!saving,decoration:const InputDecoration(labelText:'Qty'),
-          keyboardType:TextInputType.number,onChanged:(_)=>setState((){}))),const SizedBox(width:8),
+          keyboardType:TextInputType.number,onChanged:(_)=>changed())),const SizedBox(width:8),
           Expanded(flex:2,child:TextField(controller:r.price,enabled:!saving,decoration:const InputDecoration(labelText:'Unit price'),
-            keyboardType:const TextInputType.numberWithOptions(decimal:true),onChanged:(_)=>setState((){})))])]))),
+            keyboardType:const TextInputType.numberWithOptions(decimal:true),onChanged:(_)=>changed()))])]))),
       ExpansionTile(title:const Text('Discount and tax'),children:[
-        if(widget.sale) Padding(padding:const EdgeInsets.only(bottom:8),child:TextField(controller:discount,enabled:!saving,decoration:const InputDecoration(labelText:'Invoice discount'),keyboardType:const TextInputType.numberWithOptions(decimal:true),onChanged:(_)=>setState((){}))),
-        TextField(controller:tax,enabled:!saving,decoration:const InputDecoration(labelText:'Tax % (exclusive)'),keyboardType:const TextInputType.numberWithOptions(decimal:true),onChanged:(_)=>setState((){})),
+        if(widget.sale) Padding(padding:const EdgeInsets.only(bottom:8),child:TextField(controller:discount,enabled:!saving,decoration:const InputDecoration(labelText:'Invoice discount'),keyboardType:const TextInputType.numberWithOptions(decimal:true),onChanged:(_)=>changed())),
+        TextField(controller:tax,enabled:!saving,decoration:const InputDecoration(labelText:'Tax % (exclusive)'),keyboardType:const TextInputType.numberWithOptions(decimal:true),onChanged:(_)=>changed()),
         if(totals!=null) ListTile(dense:true,title:const Text('Tax amount'),trailing:Text(money(totals!.tax))),
       ]),
-      SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Paid in full'),value:fullPayment,onChanged:saving?null:(v)=>setState(()=>fullPayment=v)),
+      SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Paid in full'),value:fullPayment,onChanged:saving?null:(v){setState(()=>fullPayment=v);changed();}),
       if(!fullPayment) TextField(controller:paid,enabled:!saving,decoration:const InputDecoration(labelText:'Amount paid (0 for credit)'),
-        keyboardType:const TextInputType.numberWithOptions(decimal:true)),
-      const SizedBox(height:12),TextField(controller:note,enabled:!saving,decoration:const InputDecoration(labelText:'Note (optional)')),
+        keyboardType:const TextInputType.numberWithOptions(decimal:true),onChanged:(_)=>changed()),
+      const SizedBox(height:12),TextField(controller:note,enabled:!saving,decoration:const InputDecoration(labelText:'Note (optional)'),onChanged:(_)=>changed()),
     ]),
     bottomNavigationBar:SafeArea(child:Padding(padding:const EdgeInsets.all(12),child:Row(children:[
       Expanded(child:Text('Total: '+widget.currency+' '+(total==null?'—':money(total!)),style:const TextStyle(fontWeight:FontWeight.bold))),
       FilledButton(onPressed:saving||cart.isEmpty?null:submit,child:Text(saving?'Saving…':'Post'))]))));
+}
+
+class ProductPicker extends StatefulWidget{
+  final List<DbRow> products;
+  final String currency;
+  const ProductPicker({super.key,required this.products,required this.currency});
+  @override State<ProductPicker> createState()=>_ProductPickerState();
+}
+class _ProductPickerState extends State<ProductPicker>{
+  String query='';
+  @override Widget build(BuildContext context){
+    final q=query.trim().toLowerCase();
+    final filtered=widget.products.where((p)=>q.isEmpty||value(p,'name').toLowerCase().contains(q)||value(p,'sku').toLowerCase().contains(q)).toList();
+    return Padding(padding:EdgeInsets.only(bottom:MediaQuery.viewInsetsOf(context).bottom),child:SizedBox(
+      height:MediaQuery.sizeOf(context).height*.62,
+      child:Column(children:[
+        Padding(padding:const EdgeInsets.all(12),child:TextField(autofocus:true,onChanged:(v)=>setState(()=>query=v),
+          decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Product name or SKU'))),
+        if(filtered.isEmpty)const Expanded(child:Center(child:Text('No matching products.'))),
+        if(filtered.isNotEmpty)Expanded(child:ListView.builder(itemCount:filtered.length,itemBuilder:(context,i){
+          final p=filtered[i];return ListTile(dense:true,title:Text(value(p,'name')),subtitle:Text(value(p,'sku')+' · Stock '+value(p,'stock')),
+            trailing:Text(widget.currency+' '+money(number(p,'price'))),onTap:()=>Navigator.pop(context,p));
+        })),
+      ])));
+  }
 }

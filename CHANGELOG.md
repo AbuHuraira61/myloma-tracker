@@ -1,10 +1,12 @@
-# 0.5.0 (unverified)
-Password-unlocked mobile SQLCipher database, local lock and background timeout, logical legacy migration and explicit legacy copy removal.
+# 0.6.0 (unverified)
+Automatic invoice draft recovery, searchable product picker, native encryption integration test, cancel superseded Android CI runs.
+# 0.5.0
+SQLCipher local password protection and migration.
 # 0.4.0
-Invoice payment allocation and outstanding balances.
+Invoice-level allocations.
 # 0.3.0
-Encrypted backup and restore.
+Encrypted backups.
 # 0.2.0
-Tax, discount, drafts, reversals and outbox.
+Tax, discount, reversals, drafts, outbox.
 # 0.1.0
-Initial offline trading foundation.
+Initial trading foundation.

@@ -1,7 +1,7 @@
 name: bizentra
 description: Offline-first business management.
 publish_to: none
-version: 0.5.0+5
+version: 0.6.0+6
 environment:
   sdk: '>=3.7.0 <4.0.0'
 dependencies:
@@ -16,6 +16,8 @@ dependencies:
   file_picker: 10.3.3
 dev_dependencies:
   flutter_test:
+    sdk: flutter
+  integration_test:
     sdk: flutter
   sqflite_common_ffi: ^2.3.5
 flutter:
