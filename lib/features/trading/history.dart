@@ -1,3 +1,5 @@
+import '../quotations/quotation_book.dart';
+import '../quotations/quotation_page.dart';
 import 'dart:convert';
 import 'held_orders.dart';
 import 'dart:async';
@@ -150,10 +152,30 @@ class _HistoryState extends State<History> {
                 ),
               ],
             ),
-            TextButton.icon(
-              onPressed: held,
-              icon: const Icon(Icons.pause_circle_outline),
-              label: const Text('Held orders'),
+            Wrap(
+              children: [
+                TextButton.icon(
+                  onPressed: held,
+                  icon: const Icon(Icons.pause_circle_outline),
+                  label: const Text('Held orders'),
+                ),
+                TextButton.icon(
+                  icon: const Icon(Icons.description_outlined),
+                  label: const Text('Quotations'),
+                  onPressed: () async {
+                    final open = await Navigator.push<bool>(
+                      context,
+                      MaterialPageRoute(
+                        builder:
+                            (_) => QuotationPage(
+                              QuotationBook(widget.store, widget.business),
+                            ),
+                      ),
+                    );
+                    if (mounted && open == true) widget.invoice(true);
+                  },
+                ),
+              ],
             ),
             TextField(
               decoration: const InputDecoration(

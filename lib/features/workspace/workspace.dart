@@ -1,3 +1,5 @@
+import '../accounting/account_page.dart';
+import '../accounting/ledger.dart';
 import 'package:bizentra/data/local_database.dart';
 import '../trading/history.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -431,6 +433,7 @@ class _WorkspaceState extends State<Workspace> {
   Future<void> documentDetail(DbRow d) async {
     try {
       final lines = await store.documentLines(value(d, 'id'));
+      final journal = await Ledger(store, bid).document(value(d, 'id'));
       final allocations = await store.allocations(bid, value(d, 'id'));
       if (!mounted) return;
       await Navigator.push<void>(
@@ -540,6 +543,28 @@ class _WorkspaceState extends State<Workspace> {
                     if (['sale', 'purchase'].contains(d['kind']) &&
                         d['reversal_of'] == null)
                       Text('Outstanding: ' + cash(number(d, 'outstanding'))),
+                    if (journal.isNotEmpty)
+                      ExpansionTile(
+                        tilePadding: EdgeInsets.zero,
+                        title: const Text('Journal entries'),
+                        subtitle: Text(
+                          value(journal.first, 'action') +
+                              ' · ' +
+                              value(journal.first, 'created'),
+                        ),
+                        children: [
+                          for (final line in journal)
+                            ListTile(
+                              dense: true,
+                              title: Text(value(line, 'account')),
+                              trailing: Text(
+                                number(line, 'debit') > 0
+                                    ? 'Dr ' + cash(number(line, 'debit'))
+                                    : 'Cr ' + cash(number(line, 'credit')),
+                              ),
+                            ),
+                        ],
+                      ),
                     if (allocations.isNotEmpty)
                       const Padding(
                         padding: EdgeInsets.only(top: 12),
@@ -705,6 +730,19 @@ class _WorkspaceState extends State<Workspace> {
         ListTile(
           dense: true,
           title: Text(a),
+          onTap:
+              () => Navigator.push<void>(
+                context,
+                MaterialPageRoute(
+                  builder:
+                      (_) => AccountPage(
+                        Ledger(store, bid),
+                        a,
+                        value(business!, 'currency'),
+                        balance(a),
+                      ),
+                ),
+              ),
           subtitle: Text(balance(a) < 0 ? 'Credit' : 'Debit'),
           trailing: Text(cash(balance(a).abs())),
         ),

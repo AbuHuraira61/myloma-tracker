@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'package:bizentra/data/backup.dart';
+import 'package:bizentra/features/accounting/ledger.dart';
 import 'package:bizentra/features/trading/held_orders.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:bizentra/data/store.dart';
@@ -117,6 +120,55 @@ void main() {
       expect((await store.loadDraft(b, true))!['id'], 'one');
       expect(await orders.list(), isEmpty);
       expect((await store.documents(b)).length, 1);
+    },
+  );
+  test(
+    'ledger entries are business scoped and reversals retain their trail',
+    () async {
+      final ledger = Ledger(store, b);
+      expect((await ledger.document('bulk')).map((r) => r['account']), [
+        'Inventory',
+        'Cash',
+      ]);
+      expect(await Ledger(store, 'other').document('bulk'), isEmpty);
+      await store.reverseCash(
+        business: b,
+        original: 'bulk',
+        replacement: 'undo',
+        reason: 'duplicate',
+      );
+      final cash = await ledger.account('Cash');
+      expect(cash.first['reversal_of'], 'bulk');
+      expect(cash.first['debit'], 299);
+      expect((await ledger.account('Cash', offset: 1)).single['credit'], 299);
+      expect(await Ledger(store, 'other').account('Cash'), isEmpty);
+    },
+  );
+
+  test(
+    'restore refuses missing audit or stock cost mismatch and rolls back',
+    () async {
+      final backup = await BackupService(store).snapshot();
+      final target = await Store.open(
+        path: inMemoryDatabasePath,
+        factory: databaseFactoryFfi,
+      );
+      addTearDown(target.db.close);
+      for (final removeAudit in [true, false]) {
+        final data = jsonDecode(jsonEncode(backup));
+        if (removeAudit) {
+          data['tables']['audit'] = [];
+        } else {
+          data['tables']['movement'][0]['value'] += 1;
+        }
+        await expectLater(
+          BackupService(target).restore(data),
+          throwsFormatException,
+        );
+        expect(await target.businesses(), isEmpty);
+      }
+      await BackupService(target).restore(backup);
+      expect(await target.balances(b), await store.balances(b));
     },
   );
 }

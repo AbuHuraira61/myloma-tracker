@@ -1,3 +1,4 @@
+import '../quotations/quotation_book.dart';
 import 'held_orders.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -194,7 +195,7 @@ class _InvoicePageState extends State<InvoicePage> with WidgetsBindingObserver {
       flushDraft();
   }
 
-  Future<void> hold() async {
+  Future<void> hold({bool quote = false}) async {
     if (saving || loading) return;
     if (cart.isEmpty) {
       showError(context, StateError('Add items before holding an order.'));
@@ -205,7 +206,7 @@ class _InvoicePageState extends State<InvoicePage> with WidgetsBindingObserver {
       context: context,
       builder:
           (c) => AlertDialog(
-            title: const Text('Hold order'),
+            title: Text(quote ? 'Save quotation' : 'Hold order'),
             content: TextField(
               autofocus: true,
               maxLength: 60,
@@ -219,7 +220,7 @@ class _InvoicePageState extends State<InvoicePage> with WidgetsBindingObserver {
               ),
               FilledButton(
                 onPressed: () => Navigator.pop(c, name),
-                child: const Text('Hold'),
+                child: Text(quote ? 'Save' : 'Hold'),
               ),
             ],
           ),
@@ -230,10 +231,13 @@ class _InvoicePageState extends State<InvoicePage> with WidgetsBindingObserver {
     try {
       final data = snapshot();
       await draftWrites;
-      await HeldOrders(
-        widget.store,
-        widget.business,
-      ).hold(widget.sale, data, label);
+      if (quote) {
+        await QuotationBook(widget.store, widget.business).issue(data, label);
+      } else
+        await HeldOrders(
+          widget.store,
+          widget.business,
+        ).hold(widget.sale, data, label);
       finished = true;
       dirty = false;
       if (mounted) Navigator.pop(context, true);
@@ -432,12 +436,18 @@ class _InvoicePageState extends State<InvoicePage> with WidgetsBindingObserver {
         PopupMenuButton<String>(
           enabled: !loading && !saving,
           onSelected: (s) {
+            if (s == 'quote') hold(quote: true);
             if (s == 'hold') hold();
             if (s == 'draft') saveDraft();
             if (s == 'discard') discard();
           },
           itemBuilder:
-              (_) => const [
+              (_) => [
+                if (widget.sale)
+                  const PopupMenuItem(
+                    value: 'quote',
+                    child: Text('Save quotation'),
+                  ),
                 PopupMenuItem(value: 'hold', child: Text('Hold order')),
                 PopupMenuItem(value: 'draft', child: Text('Save draft')),
                 PopupMenuItem(value: 'discard', child: Text('Discard draft')),
