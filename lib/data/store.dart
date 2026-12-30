@@ -3,7 +3,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 import '../domain/money.dart';
 
-typedef Row = Map<String, Object?>;
+typedef DbRow = Map<String, Object?>;
 
 class Store {
   final Database db;
@@ -44,7 +44,7 @@ class Store {
     'CREATE TRIGGER document_no_delete BEFORE DELETE ON document BEGIN SELECT RAISE(ABORT,\'Posted document is immutable\'); END',
   ];
 
-  Future<List<Row>> businesses() => db.query('business', orderBy: 'name');
+  Future<List<DbRow>> businesses() => db.query('business', orderBy: 'name');
   Future<void> createBusiness(String name, String currency) async {
     if (name.trim().isEmpty || !['PKR','USD','EUR','GBP','INR','AED'].contains(currency)) {
       throw StateError('Enter a business name and currency.');
@@ -67,16 +67,16 @@ class Store {
     await db.insert('party', {'id':id(),'business':business,'name':name.trim(),'phone':phone.trim(),'role':role});
   }
 
-  Future<List<Row>> products(String business) => db.rawQuery(
+  Future<List<DbRow>> products(String business) => db.rawQuery(
     'SELECT p.*, COALESCE(SUM(m.quantity),0) AS stock, COALESCE(SUM(m.value),0) AS stock_value '
     'FROM product p LEFT JOIN movement m ON m.product=p.id WHERE p.business=? GROUP BY p.id ORDER BY p.name',
     [business]);
-  Future<List<Row>> parties(String business) => db.query('party', where:'business=?', whereArgs:[business], orderBy:'name');
-  Future<List<Row>> documents(String business, {int limit=100}) => db.rawQuery(
+  Future<List<DbRow>> parties(String business) => db.query('party', where:'business=?', whereArgs:[business], orderBy:'name');
+  Future<List<DbRow>> documents(String business, {int limit=100}) => db.rawQuery(
     'SELECT d.*, p.name AS party_name FROM document d LEFT JOIN party p ON p.id=d.party '
     'WHERE d.business=? ORDER BY d.created DESC LIMIT ?', [business,limit]);
 
-  Future<List<Row>> documentLines(String document) => db.query('line', where:'document=?',whereArgs:[document]);
+  Future<List<DbRow>> documentLines(String document) => db.query('line', where:'document=?',whereArgs:[document]);
 
   Future<Map<String,int>> balances(String business, {String? party}) async {
     final rows = await db.rawQuery(
@@ -87,7 +87,7 @@ class Store {
     return {for(final row in rows) row['account'] as String: row['balance'] as int};
   }
 
-  Future<Row> _party(Transaction tx,String business,String party) async {
+  Future<DbRow> _party(Transaction tx,String business,String party) async {
     final rows=await tx.query('party',where:'business=? AND id=?',whereArgs:[business,party]);
     if(rows.isEmpty) throw StateError('Party not found in this business.');
     return rows.single;
@@ -117,7 +117,7 @@ class Store {
         final value=stock['val'] as int;
         if(sale && qty<line.quantity) throw StateError('Insufficient stock for '+(products.single['name'] as String));
         // Weighted-average inventory cost, with residual assigned to the final unit.
-        final lineCost=sale ? (line.quantity==qty ? value : (value*line.quantity)~/qty) : line.total;
+        final lineCost=sale ? (line.quantity==qty ? value : ((BigInt.from(value)*BigInt.from(line.quantity))~/BigInt.from(qty)).toInt()) : line.total;
         cost+=lineCost;
         await tx.insert('line',{'id':id(),'document':document,'product':line.productId,
           'name':products.single['name'],'quantity':line.quantity,'price':line.unitPrice});

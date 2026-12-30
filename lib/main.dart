@@ -35,8 +35,8 @@ class _BizentraState extends State<Bizentra> {
     }));
 }
 
-String value(Row row,String key)=>row[key]?.toString()??'';
-int number(Row row,String key)=>row[key] as int? ?? 0;
+String value(DbRow row,String key)=>row[key]?.toString()??'';
+int number(DbRow row,String key)=>row[key] as int? ?? 0;
 String kindName(String kind)=>switch(kind){
   'sale'=>'Sale','purchase'=>'Purchase','expense'=>'Expense','receipt'=>'Customer receipt','payment'=>'Supplier payment',_=>kind,
 };
@@ -55,9 +55,9 @@ class Workspace extends StatefulWidget {
 }
 class _WorkspaceState extends State<Workspace> {
   Store get store=>widget.store;
-  List<Row> businesses=[],products=[],parties=[],documents=[];
+  List<DbRow> businesses=[],products=[],parties=[],documents=[];
   Map<String,int> balances={};
-  Row? business;
+  DbRow? business;
   int tab=0;
   bool loading=true;
   String search='';
@@ -71,9 +71,9 @@ class _WorkspaceState extends State<Workspace> {
       final bs=await store.businesses();
       final current=business?['id'];
       final chosen=bs.where((b)=>b['id']==current).firstOrNull??bs.firstOrNull;
-      final p=chosen==null?<Row>[]:await store.products(value(chosen,'id'));
-      final people=chosen==null?<Row>[]:await store.parties(value(chosen,'id'));
-      final docs=chosen==null?<Row>[]:await store.documents(value(chosen,'id'));
+      final p=chosen==null?<DbRow>[]:await store.products(value(chosen,'id'));
+      final people=chosen==null?<DbRow>[]:await store.parties(value(chosen,'id'));
+      final docs=chosen==null?<DbRow>[]:await store.documents(value(chosen,'id'));
       final totals=chosen==null?<String,int>{}:await store.balances(value(chosen,'id'));
       if(!mounted)return;
       setState((){businesses=bs;business=chosen;products=p;parties=people;documents=docs;balances=totals;loading=false;});
@@ -109,7 +109,7 @@ class _WorkspaceState extends State<Workspace> {
     await form(kindName(kind),fields,(v)=>store.postMoney(business:bid,document:Store.id(),kind:kind,
       amount:parseMoney(v[kind=='expense'?0:1]),party:kind=='expense'?null:v[0].split(' · ').last,note:v.last));
   }
-  bool matches(Row r,List<String> fields)=>fields.any((k)=>value(r,k).toLowerCase().contains(search.toLowerCase()));
+  bool matches(DbRow r,List<String> fields)=>fields.any((k)=>value(r,k).toLowerCase().contains(search.toLowerCase()));
   Widget empty(String label)=>Padding(padding:const EdgeInsets.all(24),child:Center(child:Text(label)));
   Widget heading(String label, {Widget? trailing})=>Padding(padding:const EdgeInsets.only(top:12,bottom:4),
     child:Row(children:[Expanded(child:Text(label,style:Theme.of(context).textTheme.titleMedium)),if(trailing!=null)trailing]));
@@ -137,12 +137,12 @@ class _WorkspaceState extends State<Workspace> {
     if(documents.isEmpty)empty('No transactions yet.'),
     ...documents.take(6).map(documentTile),
   ]);
-  Widget documentTile(Row d)=>ListTile(dense:true,contentPadding:EdgeInsets.zero,
+  Widget documentTile(DbRow d)=>ListTile(dense:true,contentPadding:EdgeInsets.zero,
     leading:CircleAvatar(radius:18,child:Icon(d['kind']=='sale'?Icons.arrow_downward:Icons.receipt_long,size:18)),
     title:Text(kindName(value(d,'kind'))+' · '+(d['party_name']?.toString()??'Cash')),
     subtitle:Text(value(d,'created').split('T').first),
     trailing:Text(cash(number(d,'total'))),onTap:()=>documentDetail(d));
-  Future<void> documentDetail(Row d) async {
+  Future<void> documentDetail(DbRow d) async {
     try {
       final lines=await store.documentLines(value(d,'id'));
       if(!mounted)return;
@@ -269,7 +269,7 @@ class _EntryFormState extends State<EntryForm> {
 }
 
 class CartRow {
-  final Row product;
+  final DbRow product;
   final TextEditingController qty=TextEditingController(text:'1');
   final TextEditingController price;
   CartRow(this.product,bool sale):price=TextEditingController(text:sale?money(number(product,'price')):'');
@@ -285,7 +285,7 @@ class InvoicePage extends StatefulWidget {
   State<InvoicePage> createState()=>_InvoicePageState();
 }
 class _InvoicePageState extends State<InvoicePage>{
-  List<Row> products=[],parties=[];
+  List<DbRow> products=[],parties=[];
   final cart=<CartRow>[];
   final paid=TextEditingController();
   final note=TextEditingController();
